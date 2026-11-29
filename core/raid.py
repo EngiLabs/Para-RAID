@@ -21,6 +21,7 @@ class Raid:
         self._ws: WebSocket | None = None
         self._nav_task: asyncio.Task[bool] | None = None
         self._navigator = Navigator()
+        self._pending_text_ack: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._pending_text: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
     def bind(self, ws: WebSocket) -> None:
@@ -30,10 +31,11 @@ class Raid:
     def unbind(self) -> None:
         self._ws = None
         self._cancel_nav_task()
-        for fut in self._pending_text.values():
-            if not fut.done():
-                fut.set_result({"status": "error", "detail": "unit disconnected"})
-        self._pending_text.clear()
+        for store in (self._pending_text_ack, self._pending_text):
+            for fut in store.values():
+                if not fut.done():
+                    fut.set_result({"status": "error", "detail": "unit disconnected"})
+            store.clear()
         logger.info("Raid WS client unbound")
 
     @property
@@ -73,6 +75,7 @@ class Raid:
         self,
         text: str,
         execute: bool = True,
+        wait_execution: bool = True,
         timeout: float | None = None,
     ) -> dict[str, Any]:
         if not self._ws:
@@ -80,8 +83,10 @@ class Raid:
 
         req_id = uuid.uuid4().hex
         loop = asyncio.get_running_loop()
-        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
-        self._pending_text[req_id] = fut
+        ack_fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        done_fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending_text_ack[req_id] = ack_fut
+        self._pending_text[req_id] = done_fut
 
         ok = await self._send_raw({
             "type": "text_command",
@@ -90,21 +95,73 @@ class Raid:
             "execute": execute,
         })
         if not ok:
+            self._pending_text_ack.pop(req_id, None)
             self._pending_text.pop(req_id, None)
             return {"status": "error", "detail": "failed to send text command to unit"}
 
+        if not wait_execution:
+            try:
+                ack = await asyncio.wait_for(ack_fut, timeout=timeout or TEXT_RPC_TIMEOUT)
+                if ack.get("status") != "ok" or not execute or "execution" in ack:
+                    self._pending_text.pop(req_id, None)
+                return ack
+            except asyncio.TimeoutError:
+                self._pending_text.pop(req_id, None)
+                return {"status": "error", "detail": "timed out waiting for NLU ack from unit"}
+            finally:
+                self._pending_text_ack.pop(req_id, None)
+
         try:
-            return await asyncio.wait_for(fut, timeout=timeout or TEXT_RPC_TIMEOUT)
+            return await asyncio.wait_for(done_fut, timeout=timeout or TEXT_RPC_TIMEOUT)
         except asyncio.TimeoutError:
             return {"status": "error", "detail": "timed out waiting for NLU response from unit"}
         finally:
+            self._pending_text_ack.pop(req_id, None)
             self._pending_text.pop(req_id, None)
 
-    def resolve_text_response(self, message: dict[str, Any]) -> None:
-        req_id = str(message.get("req_id", ""))
+    async def wait_text_execution(
+        self,
+        req_id: str,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         fut = self._pending_text.get(req_id)
+        if fut is None:
+            return {"status": "error", "detail": f"unknown or already completed req_id: {req_id}"}
+        try:
+            return await asyncio.wait_for(fut, timeout=timeout or TEXT_RPC_TIMEOUT)
+        except asyncio.TimeoutError:
+            return {"status": "error", "detail": "timed out waiting for chain execution from unit"}
+        finally:
+            self._pending_text.pop(req_id, None)
+
+    def resolve_text_ack(self, message: dict[str, Any]) -> None:
+        req_id = str(message.get("req_id", ""))
+        fut = self._pending_text_ack.get(req_id)
         if fut and not fut.done():
             fut.set_result(message)
+
+    async def resolve_text_response(self, message: dict[str, Any]) -> None:
+        req_id = str(message.get("req_id", ""))
+        for step in message.get("execution") or []:
+            act = step.get("action")
+            if act == "telemetry":
+                if isinstance(step.get("telemetry"), dict):
+                    await state_snapshot.update_telemetry(step["telemetry"])
+                step["formatted"] = state_snapshot.format_telemetry()
+            elif act == "status":
+                if "gait" in step:
+                    state_snapshot.current_gait = str(step["gait"])
+                if "speed" in step:
+                    state_snapshot.current_speed = int(step["speed"])
+                step["formatted"] = state_snapshot.format_server_status()
+
+        ack_fut = self._pending_text_ack.get(req_id)
+        if ack_fut and not ack_fut.done():
+            ack_fut.set_result(message)
+
+        done_fut = self._pending_text.get(req_id)
+        if done_fut and not done_fut.done():
+            done_fut.set_result(message)
 
     async def set_speed(self, speed: int) -> bool:
         clamped = max(1, min(255, int(speed)))
