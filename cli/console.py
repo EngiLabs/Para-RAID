@@ -101,8 +101,17 @@ class CLI:
         resp.raise_for_status()
         return resp.json()
 
-    async def send_text(self, text: str) -> dict[str, Any]:
-        resp = await self.client.post("/api/text", json={"text": text, "execute": True}, timeout=35.0)
+    async def send_text(self, text: str, wait_execution: bool = False) -> dict[str, Any]:
+        resp = await self.client.post(
+            "/api/text",
+            json={"text": text, "execute": True, "wait_execution": wait_execution},
+            timeout=35.0,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    async def wait_text_execution(self, req_id: str) -> dict[str, Any]:
+        resp = await self.client.get(f"/api/text/{req_id}", timeout=60.0)
         resp.raise_for_status()
         return resp.json()
 
@@ -324,16 +333,30 @@ async def run_cli() -> None:
                     res = await cli.send_command(cmd_data)
                     console.print(f"[green]speed set to {cli.current_speed} (server: {res.get('status')})[/green]")
                 elif action == "text":
-                    res = await cli.send_text(cmd_data["text"])
-                    status = res.get("status")
+                    ack = await cli.send_text(cmd_data["text"], wait_execution=False)
+                    status = ack.get("status")
                     if status == "filtered":
-                        console.print(f"[yellow][FILTERED][/yellow] ({res.get('latency_ms', 0):.1f} ms)")
+                        console.print(f"[yellow][FILTERED][/yellow] ({ack.get('latency_ms', 0):.1f} ms)")
                     elif status == "ok":
-                        calls = res.get("tool_calls") or []
+                        calls = ack.get("tool_calls") or []
                         summary = ", ".join(f"{c.get('name')}({c.get('arguments')})" for c in calls)
-                        console.print(f"[bold green][NLU {res.get('source')}][/bold green] {summary} ({res.get('latency_ms', 0):.1f} ms)")
+                        console.print(f"[bold green][NLU {ack.get('source')}][/bold green] {summary} ({ack.get('latency_ms', 0):.1f} ms)")
+                        res = ack if "execution" in ack else await cli.wait_text_execution(str(ack.get("req_id", "")))
+                        for idx, step in enumerate(res.get("execution") or [], start=1):
+                            act = step.get("action")
+                            if act == "photo" and step.get("image"):
+                                from base64 import b64decode
+
+                                os.makedirs("captures", exist_ok=True)
+                                filename = f"photo_{datetime.now().strftime('%Y%m%d_%H%M%S')}_step{idx}.jpg"
+                                save_path = os.path.join("captures", filename)
+                                with open(save_path, "wb") as f:
+                                    f.write(b64decode(step["image"]))
+                                console.print(f"[bold green][OK] step {idx} photo saved:[/bold green] [underline]{save_path}[/underline]")
+                            elif act in ("telemetry", "status") and step.get("formatted"):
+                                console.print(f"[cyan]--- step {idx} ({act}) ---[/cyan]\n{step['formatted']}")
                     else:
-                        console.print(f"[red][NLU error][/red] {res}")
+                        console.print(f"[red][NLU error][/red] {ack}")
                 elif action == "photo":
                     await cli.capture_photo(cmd_data.get("save_path"))
                 else:
