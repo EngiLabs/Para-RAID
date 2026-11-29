@@ -30,6 +30,8 @@ class Snapshot:
     telemetry: Telemetry = field(default_factory=Telemetry)
     position: Position = field(default_factory=Position)
     current_gait: str = "walk"
+    current_speed: int = 255
+    nav_active: bool = False
     map_points: list[dict[str, Any]] = field(default_factory=list)
     saved_points: dict[str, Position] = field(default_factory=dict)
     last_frame: bytes | None = None
@@ -172,7 +174,9 @@ class Snapshot:
                 "heading": self.position.heading,
             },
             "current_gait": self.current_gait,
-            "has_frame": self.last_frame is not None,
+            "current_speed": self.current_speed,
+            "nav_active": self.nav_active,
+            "has_frame": self.last_frame is not None
         }
 
     def format_server_status(self) -> str:
@@ -180,7 +184,7 @@ class Snapshot:
         telem_state = f"{age_s:.1f}s ago" if age_s is not None else "no data yet"
         return (
             f"unit WS: {'connected' if self.connected else 'disconnected'}\n"
-            f"gait: {self.current_gait}\n"
+            f"gait: {self.current_gait} | speed: {self.current_speed}\n"
             f"telemetry stream: {telem_state}\n"
             f"camera cache: {'yeah' if self.last_frame is not None else 'nope'}"
         )
