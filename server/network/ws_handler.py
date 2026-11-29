@@ -34,8 +34,10 @@ async def handle_ws_message(raw: str) -> dict[str, Any] | None:
         await _handle_ice_candidate(message)
     elif msg_type == "photo_response":
         await _handle_photo_response(message)
+    elif msg_type == "text_ack":
+        raid.resolve_text_ack(message)
     elif msg_type == "text_response":
-        raid.resolve_text_response(message)
+        await raid.resolve_text_response(message)
     elif msg_type == "nav_request":
         asyncio.create_task(raid.handle_nav_request(message))
 
