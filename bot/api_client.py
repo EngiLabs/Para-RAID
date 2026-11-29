@@ -61,14 +61,28 @@ class RaidAPIClient:
         res = await self.send_command("set_speed", speed=speed)
         return bool(res and res.get("status") == "ok")
 
-    async def send_text(self, text: str, execute: bool = True, timeout: float = 35.0) -> dict[str, Any] | None:
+    async def send_text(self, text: str, execute: bool = True, wait_execution: bool = True, timeout: float = 35.0) -> dict[str, Any] | None:
         client = self._get_client()
         try:
-            resp = await client.post("/api/text", json={"text": text, "execute": execute}, timeout=timeout)
+            resp = await client.post(
+                "/api/text",
+                json={"text": text, "execute": execute, "wait_execution": wait_execution},
+                timeout=timeout,
+            )
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPError as exc:
             logger.warning("RaidAPI text command failed: %s", exc)
+            return None
+
+    async def wait_text_execution(self, req_id: str, timeout: float = 60.0) -> dict[str, Any] | None:
+        client = self._get_client()
+        try:
+            resp = await client.get(f"/api/text/{req_id}", timeout=timeout)
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPError as exc:
+            logger.warning("RaidAPI wait_text_execution failed: %s", exc)
             return None
 
     async def stop(self) -> bool:
