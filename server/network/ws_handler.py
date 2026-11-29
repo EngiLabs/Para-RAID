@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
 from base64 import b64decode
 
+from core.raid import raid
 from core.state import state_snapshot
 from server.network.webrtc_handler import WebRTCHandler
 
@@ -32,6 +34,10 @@ async def handle_ws_message(raw: str) -> dict[str, Any] | None:
         await _handle_ice_candidate(message)
     elif msg_type == "photo_response":
         await _handle_photo_response(message)
+    elif msg_type == "text_response":
+        raid.resolve_text_response(message)
+    elif msg_type == "nav_request":
+        asyncio.create_task(raid.handle_nav_request(message))
 
     else:
         logger.warning("unknown message type: %s", msg_type)
