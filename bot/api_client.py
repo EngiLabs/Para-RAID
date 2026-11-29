@@ -46,7 +46,7 @@ class RaidAPIClient:
         direction: str,
         distance_m: float | None = None,
         duration_s: float | None = None,
-        speed: int = 255,
+        speed: int | None = None,
     ) -> bool:
         res = await self.send_command(
             direction,
@@ -56,6 +56,20 @@ class RaidAPIClient:
             speed=speed,
         )
         return bool(res and res.get("status") == "ok")
+
+    async def set_speed(self, speed: int) -> bool:
+        res = await self.send_command("set_speed", speed=speed)
+        return bool(res and res.get("status") == "ok")
+
+    async def send_text(self, text: str, execute: bool = True, timeout: float = 35.0) -> dict[str, Any] | None:
+        client = self._get_client()
+        try:
+            resp = await client.post("/api/text", json={"text": text, "execute": execute}, timeout=timeout)
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPError as exc:
+            logger.warning("RaidAPI text command failed: %s", exc)
+            return None
 
     async def stop(self) -> bool:
         res = await self.send_command("stop")
