@@ -101,6 +101,11 @@ class CLI:
         resp.raise_for_status()
         return resp.json()
 
+    async def send_text(self, text: str) -> dict[str, Any]:
+        resp = await self.client.post("/api/text", json={"text": text, "execute": True}, timeout=35.0)
+        resp.raise_for_status()
+        return resp.json()
+
     async def stop_robot(self) -> None:
         try:
             await self.send_command({"action": "stop"})
@@ -314,9 +319,21 @@ async def run_cli() -> None:
                     cli.print_help()
                 elif action == "status":
                     cli.print_status_details()
-                elif action == "local_speed":
+                elif action == "set_speed":
                     cli.current_speed = cmd_data["speed"]
-                    console.print(f"[green]current speed is set to {cli.current_speed}[/green]")
+                    res = await cli.send_command(cmd_data)
+                    console.print(f"[green]speed set to {cli.current_speed} (server: {res.get('status')})[/green]")
+                elif action == "text":
+                    res = await cli.send_text(cmd_data["text"])
+                    status = res.get("status")
+                    if status == "filtered":
+                        console.print(f"[yellow][FILTERED][/yellow] ({res.get('latency_ms', 0):.1f} ms)")
+                    elif status == "ok":
+                        calls = res.get("tool_calls") or []
+                        summary = ", ".join(f"{c.get('name')}({c.get('arguments')})" for c in calls)
+                        console.print(f"[bold green][NLU {res.get('source')}][/bold green] {summary} ({res.get('latency_ms', 0):.1f} ms)")
+                    else:
+                        console.print(f"[red][NLU error][/red] {res}")
                 elif action == "photo":
                     await cli.capture_photo(cmd_data.get("save_path"))
                 else:

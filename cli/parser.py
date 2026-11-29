@@ -44,8 +44,10 @@ def parse_command(raw_input: str, current_speed: int = 255) -> dict[str, Any] | 
     direction_aliases = {
         "forward": "forward", "fwd": "forward", "w": "forward",
         "backward": "backward", "back": "backward", "bwd": "backward", "s": "backward",
-        "left": "left", "l": "left", "a": "left",
-        "right": "right", "r": "right", "d": "right",
+        "left": "turn_left", "turn_left": "turn_left", "tl": "turn_left", "l": "turn_left", "a": "turn_left",
+        "right": "turn_right", "turn_right": "turn_right", "tr": "turn_right", "r": "turn_right", "d": "turn_right",
+        "strafe_left": "strafe_left", "sl": "strafe_left",
+        "strafe_right": "strafe_right", "sr": "strafe_right",
     }
 
     if cmd in direction_aliases:
@@ -76,7 +78,12 @@ def parse_command(raw_input: str, current_speed: int = 255) -> dict[str, Any] | 
     if cmd in ("speed", "set_speed"):
         if not args:
             raise ValueError("should set value (1-255)")
-        return {"action": "local_speed", "speed": max(1, min(255, int(args[0])))}
+        return {"action": "set_speed", "speed": max(1, min(255, int(args[0])))}
+
+    if cmd in ("say", "nlu", "text"):
+        if not args:
+            raise ValueError("provide Russian text after 'say'")
+        return {"action": "text", "text": " ".join(args)}
 
     if cmd in ("gait", "set_gait"):
         if not args:
