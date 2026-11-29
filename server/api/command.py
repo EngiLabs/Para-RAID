@@ -9,7 +9,7 @@ class CommandRequest(BaseModel):
     direction: str | None = None
     distance_m: float | None = None
     duration_s: float | None = None
-    speed: int = 255
+    speed: int | None = None
     gait: str | None = None
     state: int | bool | None = None
     angles: list[float] | None = None
@@ -19,12 +19,24 @@ class CommandRequest(BaseModel):
 
 router = APIRouter()
 
+MOVE_ACTIONS = (
+    "forward",
+    "backward",
+    "left",
+    "right",
+    "turn_left",
+    "turn_right",
+    "strafe_left",
+    "strafe_right",
+    "move",
+)
+
 
 @router.post("/command")
 async def post_command(cmd: CommandRequest) -> dict[str, Any]:
     action = cmd.action.lower()
 
-    if action in ("forward", "backward", "left", "right", "move"):
+    if action in MOVE_ACTIONS:
         direction = cmd.direction or action
         if direction == "move":
             direction = "forward"
@@ -35,6 +47,13 @@ async def post_command(cmd: CommandRequest) -> dict[str, Any]:
             speed=cmd.speed,
         )
         return res
+
+    elif action in ("speed", "set_speed"):
+        if cmd.speed is None:
+            raise HTTPException(status_code=400, detail="speed (1..255) is required for set_speed")
+        speed_val = max(1, min(255, int(cmd.speed)))
+        ok = await raid.set_speed(speed_val)
+        return {"status": "ok" if ok else "error", "action": "set_speed", "speed": speed_val}
 
     elif action in ("stop", "estop"):
         ok = await raid.stop()
