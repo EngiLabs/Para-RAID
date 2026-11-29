@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-from json import dumps as json_dumps
 import logging
+import math
+import uuid
+from json import dumps as json_dumps
 from typing import Any
 
-from config import DEFAULT_SPEED_MPS, DIRECTION_ID_MAP, GAIT_MAP
-
 from fastapi import WebSocket
+
+from config import DEFAULT_SPEED_MPS, DIRECTION_ID_MAP, GAIT_MAP, SECONDS_PER_90_DEG, TEXT_RPC_TIMEOUT
+from core.state import state_snapshot
+from vision.navigator import Navigator
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +19,9 @@ logger = logging.getLogger(__name__)
 class Raid:
     def __init__(self) -> None:
         self._ws: WebSocket | None = None
-        self._move_task: asyncio.Task | None = None
+        self._nav_task: asyncio.Task[bool] | None = None
+        self._navigator = Navigator()
+        self._pending_text: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
     def bind(self, ws: WebSocket) -> None:
         self._ws = ws
@@ -23,94 +29,129 @@ class Raid:
 
     def unbind(self) -> None:
         self._ws = None
-        self._cancel_move_task()
+        self._cancel_nav_task()
+        for fut in self._pending_text.values():
+            if not fut.done():
+                fut.set_result({"status": "error", "detail": "unit disconnected"})
+        self._pending_text.clear()
         logger.info("Raid WS client unbound")
 
     @property
     def is_connected(self) -> bool:
         return self._ws is not None
 
-    def _cancel_move_task(self) -> None:
-        if self._move_task and not self._move_task.done():
-            self._move_task.cancel()
-        self._move_task = None
+    def _cancel_nav_task(self) -> None:
+        if self._nav_task and not self._nav_task.done():
+            self._nav_task.cancel()
+        self._nav_task = None
+        state_snapshot.nav_active = False
 
-    async def send_command(self, command: str, payload: dict[str, Any] | None = None) -> bool:
+    async def _send_raw(self, message: dict[str, Any]) -> bool:
         if not self._ws:
-            logger.warning("can't send command '%s': no WS connection", command)
+            logger.warning("can't send WS message '%s': no WS connection", message.get("type"))
             return False
-        message = {
-            "type": "command",
-            "action": command,
-            "params": payload or {},
-        }
         try:
             raw_data = json_dumps(message)
             await self._ws.send_text(raw_data)
-            logger.debug("sent command: '%s' with data %s", command, raw_data)
+            logger.debug("sent WS message: %s", raw_data)
             return True
         except:
-            logger.exception("failed to send command '%s'", command)
+            logger.exception("failed to send WS message '%s'", message.get("type"))
             return False
+
+    async def send_command(self, command: str, payload: dict[str, Any] | None = None) -> bool:
+        return await self._send_raw({
+            "type": "command",
+            "action": command,
+            "params": payload or {},
+        })
 
     async def send_photo_request(self) -> bool:
-        if not self._ws:
-            logger.warning("can't send photo request: no WS connection")
-            return False
-        message = {
-            "type": "photo_request"
-        }
-        try:
-            payload = json_dumps(message)
-            await self._ws.send_text(payload)
-            logger.debug("sent photo request: '%s'", payload)
-            return True
-        except:
-            logger.exception("failed to send photo request")
-            return False
+        return await self._send_raw({"type": "photo_request"})
 
-    async def move(self, direction: str, speed: int = 255) -> bool:
-        self._cancel_move_task()
+    async def send_text_command(
+        self,
+        text: str,
+        execute: bool = True,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        if not self._ws:
+            return {"status": "error", "detail": "unit not connected"}
+
+        req_id = uuid.uuid4().hex
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending_text[req_id] = fut
+
+        ok = await self._send_raw({
+            "type": "text_command",
+            "req_id": req_id,
+            "text": text,
+            "execute": execute,
+        })
+        if not ok:
+            self._pending_text.pop(req_id, None)
+            return {"status": "error", "detail": "failed to send text command to unit"}
+
+        try:
+            return await asyncio.wait_for(fut, timeout=timeout or TEXT_RPC_TIMEOUT)
+        except asyncio.TimeoutError:
+            return {"status": "error", "detail": "timed out waiting for NLU response from unit"}
+        finally:
+            self._pending_text.pop(req_id, None)
+
+    def resolve_text_response(self, message: dict[str, Any]) -> None:
+        req_id = str(message.get("req_id", ""))
+        fut = self._pending_text.get(req_id)
+        if fut and not fut.done():
+            fut.set_result(message)
+
+    async def set_speed(self, speed: int) -> bool:
+        clamped = max(1, min(255, int(speed)))
+        state_snapshot.current_speed = clamped
+        return await self.send_command("set_speed", {"speed": clamped})
+
+    async def move(self, direction: str, speed: int | None = None) -> bool:
         direction_id = DIRECTION_ID_MAP.get(direction.lower(), 1)
-        payload = {
+        eff_speed = state_snapshot.current_speed if speed is None else max(1, min(255, int(speed)))
+        payload: dict[str, Any] = {
             "direction": direction_id,
-            "speed": speed,
+            "speed": eff_speed,
         }
         return await self.send_command("move", payload)
 
-    async def move_timed(self,
+    async def move_timed(
+        self,
         direction: str,
         distance_m: float | None = None,
         duration_s: float | None = None,
-        speed: int = 255,
+        speed: int | None = None,
     ) -> dict[str, Any]:
-        self._cancel_move_task()
+        eff_speed = state_snapshot.current_speed if speed is None else max(1, min(255, int(speed)))
+        direction_id = DIRECTION_ID_MAP.get(direction.lower(), 1)
 
-        calc_duration = None
+        payload: dict[str, Any] = {
+            "direction": direction_id,
+            "speed": eff_speed,
+        }
+        calc_duration: float | None = None
         if duration_s is not None and duration_s > 0:
-            calc_duration = duration_s
+            payload["duration_s"] = float(duration_s)
+            calc_duration = float(duration_s)
         elif distance_m is not None and distance_m > 0:
-            speed_ratio = max(1, min(255, speed)) / 255.0
-            actual_mps = DEFAULT_SPEED_MPS * speed_ratio
-            calc_duration = distance_m / actual_mps
+            payload["distance_m"] = float(distance_m)
+            speed_ratio = max(1, min(255, eff_speed)) / 255.0
+            calc_duration = float(distance_m) / (DEFAULT_SPEED_MPS * speed_ratio)
 
-        success = await self.move(direction, speed)
+        success = await self.send_command("move", payload)
         if not success:
-            return {"status": "error", "detail": "failed to send move command to robot"}
+            return {"status": "error", "detail": "failed to send move command to unit"}
 
-        if calc_duration is not None and calc_duration > 0:
-            async def _timed_stop(wait_sec: float) -> None:
-                try:
-                    await asyncio.sleep(wait_sec)
-                    await self.stop()
-                    logger.info("timed movement (%s) completed after %.2fs", direction, wait_sec)
-                except asyncio.CancelledError:
-                    pass
-
-            self._move_task = asyncio.create_task(_timed_stop(calc_duration))
+        if calc_duration is not None:
             return {
                 "status": "ok",
                 "direction": direction,
+                "speed": eff_speed,
                 "duration_s": round(calc_duration, 2),
                 "distance_m": distance_m,
                 "timed": True,
@@ -119,11 +160,12 @@ class Raid:
         return {
             "status": "ok",
             "direction": direction,
+            "speed": eff_speed,
             "timed": False,
         }
 
     async def stop(self) -> bool:
-        self._cancel_move_task()
+        self._cancel_nav_task()
         return await self.send_command("stop")
 
     async def set_gait(self, gait: str) -> bool:
@@ -133,20 +175,21 @@ class Raid:
     async def set_pose(self, angles: list[float]) -> bool:
         if len(angles) != 12:
             raise ValueError(f"set_pose requires 12 angles, got {len(angles)}")
+        self._cancel_nav_task()
         return await self.send_command("set_pose", {"angles": [float(a) for a in angles]})
 
     async def request_telemetry(self) -> bool:
         return await self.send_command("telemetry")
 
-    async def set_led(self, state: bool) -> bool:
-        return await self.send_command("set_led", {"state": state})
+    async def set_led(self, state: bool | int) -> bool:
+        return await self.send_command("set_led", {"state": 1 if state else 0})
 
     async def home(self) -> bool:
-        self._cancel_move_task()
+        self._cancel_nav_task()
         return await self.send_command("home")
 
     async def relax(self) -> bool:
-        self._cancel_move_task()
+        self._cancel_nav_task()
         return await self.send_command("relax")
 
     async def wake(self) -> bool:
@@ -155,8 +198,77 @@ class Raid:
     async def capture_photo(self) -> bool:
         return await self.send_photo_request()
 
-    async def navigate_to(self, x: float, y: float) -> bool:
-        return await self.send_command("navigate_to", {"x": x, "y": y})
+    async def _run_navigation(self, goal_x: float, goal_y: float) -> bool:
+        state_snapshot.nav_active = True
+        try:
+            pos = state_snapshot.position
+            waypoints = await self._navigator.plan_path(pos.x, pos.y, goal_x, goal_y)
+            cur_x, cur_y, cur_heading = pos.x, pos.y, pos.heading
+
+            for wp in waypoints[1:]:
+                dx = wp.x - cur_x
+                dy = wp.y - cur_y
+                dist = math.hypot(dx, dy)
+                if dist < 0.05:
+                    continue
+
+                target_heading = math.degrees(math.atan2(dy, dx))
+                delta_deg = ((target_heading - cur_heading + 180.0) % 360.0) - 180.0
+                if abs(delta_deg) >= 5.0:
+                    turn_dir = "turn_left" if delta_deg > 0 else "turn_right"
+                    turn_dur = round((abs(delta_deg) / 90.0) * SECONDS_PER_90_DEG, 2)
+                    res = await self.move_timed(turn_dir, duration_s=turn_dur)
+                    if res.get("status") != "ok":
+                        return False
+                    await asyncio.sleep(turn_dur + 0.15)
+                    cur_heading = target_heading
+
+                res = await self.move_timed("forward", distance_m=dist)
+                if res.get("status") != "ok":
+                    return False
+                await asyncio.sleep(float(res.get("duration_s", 0.0)) + 0.15)
+                cur_x, cur_y = wp.x, wp.y
+                await state_snapshot.update_position(cur_x, cur_y, cur_heading)
+
+            return True
+        except asyncio.CancelledError:
+            await self.send_command("stop")
+            raise
+        finally:
+            state_snapshot.nav_active = False
+
+    async def navigate_to(self, x: float, y: float, wait: bool = False) -> bool:
+        if not self._ws:
+            return False
+        self._cancel_nav_task()
+        task = asyncio.create_task(self._run_navigation(float(x), float(y)))
+        self._nav_task = task
+        if wait:
+            try:
+                return await task
+            except asyncio.CancelledError:
+                return False
+        return True
+
+    async def handle_nav_request(self, message: dict[str, Any]) -> None:
+        req_id = str(message.get("req_id", ""))
+        try:
+            x = float(message["x"])
+            y = float(message["y"])
+            ok = await self.navigate_to(x, y, wait=True)
+            status = "ok" if ok else "error"
+            detail = None if ok else "navigation failed or cancelled"
+        except Exception as exc:
+            logger.exception("server navigation error")
+            status = "error"
+            detail = str(exc)
+
+        await self._send_raw({
+            "type": "nav_response",
+            "req_id": req_id,
+            "status": status,
+            **({"detail": detail} if detail else {}),
+        })
 
 
 raid = Raid()
