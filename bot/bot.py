@@ -6,7 +6,7 @@ from aiogram.enums import ParseMode
 
 import config as global_config
 from .api_client import raid_api
-from .routers import start, movement, telemetry, camera, navigation
+from .routers import *
 
 
 def create_bot() -> Bot:
@@ -19,11 +19,14 @@ def create_bot() -> Bot:
 def create_dispatcher() -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_routers(
-        start.router,
-        movement.router,
-        telemetry.router,
-        camera.router,
-        navigation.router
+        start_router,
+        movement_router,
+        telemetry_router,
+        camera_router,
+        navigation_router,
+        NLU_router,
+
+        admin_stuff_router  # всегда последний
     )
     dp.shutdown.register(raid_api.close)
     return dp
