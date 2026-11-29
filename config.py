@@ -13,8 +13,9 @@ SERVER_PORT = int(getenvy("SERVER_PORT", "skill issue"))
 _DEFAULT_API_HOST = "127.0.0.1" if SERVER_HOST in ("0.0.0.0", "", None) else SERVER_HOST
 RAID_API_URL = getenvy("RAID_API_URL", f"http://{_DEFAULT_API_HOST}:{SERVER_PORT}")
 
-
-DEFAULT_SPEED_MPS = 0.05
+DEFAULT_SPEED_MPS = float(getenvy("DEFAULT_SPEED_MPS", "skill issue"))
+SECONDS_PER_90_DEG = float(getenvy("SECONDS_PER_90_DEG", "skill issue"))
+TEXT_RPC_TIMEOUT = float(getenvy("TEXT_RPC_TIMEOUT", "skill issue"))
 
 GAIT_MAP = {
     "walk": 0,
@@ -23,8 +24,12 @@ GAIT_MAP = {
 }
 
 DIRECTION_ID_MAP = {
-    "forward":  1,
-    "backward": -1,
-    "left":     2,
-    "right":    3,
+    "forward":      1,
+    "backward":    -1,
+    "left":         2,
+    "turn_left":    2,
+    "right":        3,
+    "turn_right":   3,
+    "strafe_left":  4,
+    "strafe_right": 5,
 }
