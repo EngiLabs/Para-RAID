@@ -105,13 +105,13 @@ class CLI:
         resp = await self.client.post(
             "/api/text",
             json={"text": text, "execute": True, "wait_execution": wait_execution},
-            timeout=35.0,
+            timeout=180,
         )
         resp.raise_for_status()
         return resp.json()
 
     async def wait_text_execution(self, req_id: str) -> dict[str, Any]:
-        resp = await self.client.get(f"/api/text/{req_id}", timeout=60.0)
+        resp = await self.client.get(f"/api/text/{req_id}", timeout=180)
         resp.raise_for_status()
         return resp.json()
 
