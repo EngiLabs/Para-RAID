@@ -34,7 +34,7 @@ async def run_server() -> None:
     from server.network.webrtc_handler import webrtc_handler
 
     logger.info(
-        "starting WebRTC & CUDA router...",
+        "starting WebRTC & CUDA router for %s:%d...",
         global_config.SERVER_HOST,
         global_config.SERVER_PORT
     )
