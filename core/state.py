@@ -15,6 +15,8 @@ class Telemetry:
     imu_pitch: float = .0
     imu_yaw: float = .0
     ir_sensors: list[float] = field(default_factory=list)
+    odom_delta: dict[str, int] = field(default_factory=lambda: {"dx_mm": 0, "dz_mm": 0, "dpsi_mrad": 0})
+    status_flags: int = 0
 
 
 @dataclass
@@ -70,6 +72,24 @@ class Snapshot:
             pitch = float(data.get("imu_pitch", pitch))
             yaw = float(data.get("imu_yaw", yaw))
 
+            odom = data.get("odom_delta") if isinstance(data.get("odom_delta"), dict) else {}
+            dx_mm = int(odom.get("dx_mm", 0))
+            dz_mm = int(odom.get("dz_mm", 0))
+            dpsi_mrad = int(odom.get("dpsi_mrad", 0))
+            status_flags = int(data.get("status_flags", self.telemetry.status_flags))
+
+            if dx_mm != 0 or dz_mm != 0 or dpsi_mrad != 0:
+                dpsi_rad = dpsi_mrad * 0.001
+                mid_rad = math.radians(self.position.heading) + 0.5 * dpsi_rad
+                dx_world_m = (dz_mm * math.cos(mid_rad) + dx_mm * math.sin(mid_rad)) * 0.001
+                dy_world_m = (dz_mm * math.sin(mid_rad) - dx_mm * math.cos(mid_rad)) * 0.001
+                new_heading = ((self.position.heading + math.degrees(dpsi_rad) + 180.0) % 360.0) - 180.0
+                self.position = Position(
+                    x=round(self.position.x + dx_world_m, 4),
+                    y=round(self.position.y + dy_world_m, 4),
+                    heading=round(new_heading, 2),
+                )
+
             self.telemetry = Telemetry(
                 imu_accel=accel,
                 imu_gyro=gyro,
@@ -77,6 +97,8 @@ class Snapshot:
                 imu_pitch=pitch,
                 imu_yaw=yaw,
                 ir_sensors=data.get("ir_sensors", self.telemetry.ir_sensors),
+                odom_delta={"dx_mm": dx_mm, "dz_mm": dz_mm, "dpsi_mrad": dpsi_mrad},
+                status_flags=status_flags,
             )
         async with self._telemetry_cond:
             self._telemetry_cond.notify_all()
@@ -167,6 +189,8 @@ class Snapshot:
                 "imu_pitch": self.telemetry.imu_pitch,
                 "imu_yaw": self.telemetry.imu_yaw,
                 "ir_sensors": self.telemetry.ir_sensors,
+                "odom_delta": dict(self.telemetry.odom_delta),
+                "status_flags": self.telemetry.status_flags,
             },
             "position": {
                 "x": self.position.x,
