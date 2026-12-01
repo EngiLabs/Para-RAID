@@ -115,6 +115,47 @@ def parse_command(raw_input: str, current_speed: int = 255) -> dict[str, Any] | 
     if cmd in ("photo", "shot", "capture"):
         return {"action": "photo", "save_path": args[0] if args else None}
 
+    if cmd in ("twist", "set_twist"):
+        if len(args) < 2:
+            raise ValueError("usage: twist <vx_mms> <vz_mms> [omega_mrad_s] [duration_s]")
+        vx = float(args[0])
+        vz = float(args[1])
+        omega = float(args[2]) if len(args) >= 3 else 0.0
+        dur = float(args[3]) if len(args) >= 4 else None
+        return {
+            "action": "twist",
+            "vx_mms": vx,
+            "vz_mms": vz,
+            "omega_mrad_s": omega,
+            "duration_s": dur,
+        }
+
+    if cmd == "goto_delta":
+        if len(args) < 2:
+            raise ValueError("usage: goto_delta <dx_mm> <dz_mm> [dpsi_mrad]")
+        return {
+            "action": "goto_delta",
+            "dx_mm": float(args[0]),
+            "dz_mm": float(args[1]),
+            "dpsi_mrad": float(args[2]) if len(args) >= 3 else 0.0,
+        }
+
+    if cmd in ("body_pose", "set_body_pose"):
+        if len(args) < 6:
+            raise ValueError("usage: body_pose <dx> <dy> <dz> <roll> <pitch> <yaw>")
+        return {
+            "action": "set_body_pose",
+            "dx": float(args[0]),
+            "dy": float(args[1]),
+            "dz": float(args[2]),
+            "roll": float(args[3]),
+            "pitch": float(args[4]),
+            "yaw": float(args[5]),
+        }
+
+    if cmd == "reset_odom":
+        return {"action": "reset_odom"}
+
     if cmd in ("goto", "navigate", "nav"):
         if len(args) < 2:
             raise ValueError("wtf ya doing bro")
