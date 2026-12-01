@@ -71,13 +71,7 @@ class Raid:
     async def send_photo_request(self) -> bool:
         return await self._send_raw({"type": "photo_request"})
 
-    async def send_text_command(
-        self,
-        text: str,
-        execute: bool = True,
-        wait_execution: bool = True,
-        timeout: float | None = None,
-    ) -> dict[str, Any]:
+    async def send_text_command(self, text: str, execute: bool = True, wait_execution: bool = True, timeout: float | None = None) -> dict[str, Any]:
         if not self._ws:
             return {"status": "error", "detail": "unit not connected"}
 
@@ -119,11 +113,7 @@ class Raid:
             self._pending_text_ack.pop(req_id, None)
             self._pending_text.pop(req_id, None)
 
-    async def wait_text_execution(
-        self,
-        req_id: str,
-        timeout: float | None = None,
-    ) -> dict[str, Any]:
+    async def wait_text_execution(self, req_id: str, timeout: float | None = None) -> dict[str, Any]:
         fut = self._pending_text.get(req_id)
         if fut is None:
             return {"status": "error", "detail": f"unknown or already completed req_id: {req_id}"}
@@ -177,13 +167,7 @@ class Raid:
         }
         return await self.send_command("move", payload)
 
-    async def move_timed(
-        self,
-        direction: str,
-        distance_m: float | None = None,
-        duration_s: float | None = None,
-        speed: int | None = None,
-    ) -> dict[str, Any]:
+    async def move_timed(self, direction: str, distance_m: float | None = None, duration_s: float | None = None, speed: int | None = None) -> dict[str, Any]:
         eff_speed = state_snapshot.current_speed if speed is None else max(1, min(255, int(speed)))
         direction_id = DIRECTION_ID_MAP.get(direction.lower(), 1)
 
@@ -221,9 +205,60 @@ class Raid:
             "timed": False,
         }
 
-    async def stop(self) -> bool:
+    async def set_twist(self, vx_mms: float, vz_mms: float, omega_mrad_s: float = 0.0, duration_s: float | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "vx_mms": float(vx_mms),
+            "vz_mms": float(vz_mms),
+            "omega_mrad_s": float(omega_mrad_s),
+        }
+        if duration_s is not None and duration_s > 0:
+            payload["duration_s"] = float(duration_s)
+        ok = await self.send_command("twist", payload)
+        if not ok:
+            return {"status": "error", "detail": "failed to send twist command to unit"}
+        return {
+            "status": "ok",
+            "action": "twist",
+            "vx_mms": round(float(vx_mms), 1),
+            "vz_mms": round(float(vz_mms), 1),
+            "omega_mrad_s": round(float(omega_mrad_s), 1),
+            "duration_s": round(float(duration_s), 2) if duration_s else None,
+            "timed": bool(duration_s and duration_s > 0),
+        }
+
+    async def goto_delta(self, dx_mm: float, dz_mm: float, dpsi_mrad: float = 0.0, max_v_mms: float = 80.0) -> bool:
+        return await self.send_command("goto_delta", {
+            "dx_mm": float(dx_mm),
+            "dz_mm": float(dz_mm),
+            "dpsi_mrad": float(dpsi_mrad),
+            "max_v_mms": float(max_v_mms),
+        })
+
+    async def set_body_pose(self, dx: float = 0.0, dy: float = 0.0, dz: float = 0.0, roll: float = 0.0, pitch: float = 0.0, yaw: float = 0.0) -> bool:
+        return await self.send_command("set_body_pose", {
+            "dx": float(dx),
+            "dy": float(dy),
+            "dz": float(dz),
+            "roll": float(roll),
+            "pitch": float(pitch),
+            "yaw": float(yaw),
+        })
+
+    async def set_leg_vectors(self, leg_mask: int,  mode: int, vectors: list[list[float]]) -> bool:
         self._cancel_nav_task()
-        return await self.send_command("stop")
+        return await self.send_command("set_leg_vectors", {
+            "leg_mask": int(leg_mask),
+            "mode": int(mode),
+            "vectors": vectors,
+        })
+
+    async def reset_odom(self) -> bool:
+        await state_snapshot.update_position(0.0, 0.0, 0.0)
+        return await self.send_command("reset_odom")
+
+    async def stop(self, immediate: bool = False) -> bool:
+        self._cancel_nav_task()
+        return await self.send_command("stop", {"immediate": immediate})
 
     async def set_gait(self, gait: str) -> bool:
         gait_id = GAIT_MAP.get(gait.lower(), 0)

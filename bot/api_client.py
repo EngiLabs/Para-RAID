@@ -17,7 +17,7 @@ class RaidAPIClient:
         self._timeout = timeout
         self._client: httpx.AsyncClient | None = None
 
-    def _get_client(self) -> httpx.AsyncClient:
+    def _get_client(self) -> httpx.AsyncClient | None:
         if self._client is None or self._client.is_closed:
             self._client = httpx.AsyncClient(
                 base_url=self._base_url,
@@ -85,8 +85,18 @@ class RaidAPIClient:
             logger.warning("RaidAPI wait_text_execution failed: %s", exc)
             return None
 
-    async def stop(self) -> bool:
-        res = await self.send_command("stop")
+    async def twist(self, vx_mms: float, vz_mms: float, omega_mrad_s: float = 0.0, duration_s: float | None = None) -> bool:
+        res = await self.send_command(
+            "twist",
+            vx_mms=vx_mms,
+            vz_mms=vz_mms,
+            omega_mrad_s=omega_mrad_s,
+            duration_s=duration_s,
+        )
+        return bool(res and res.get("status") == "ok")
+
+    async def stop(self, immediate: bool = False) -> bool:
+        res = await self.send_command("stop", immediate=immediate if immediate else None)
         return bool(res and res.get("status") == "ok")
 
     async def home(self) -> bool:

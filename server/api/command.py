@@ -15,6 +15,23 @@ class CommandRequest(BaseModel):
     angles: list[float] | None = None
     x: float | None = None
     y: float | None = None
+    vx_mms: float | None = None
+    vz_mms: float | None = None
+    omega_mrad_s: float | None = None
+    dx_mm: float | None = None
+    dz_mm: float | None = None
+    dpsi_mrad: float | None = None
+    max_v_mms: float | None = None
+    dx: float | None = None
+    dy: float | None = None
+    dz: float | None = None
+    roll: float | None = None
+    pitch: float | None = None
+    yaw: float | None = None
+    leg_mask: int | None = None
+    mode: int | None = None
+    vectors: list[list[float]] | None = None
+    immediate: bool | None = None
 
 
 router = APIRouter()
@@ -36,7 +53,47 @@ MOVE_ACTIONS = (
 async def post_command(cmd: CommandRequest) -> dict[str, Any]:
     action = cmd.action.lower()
 
-    if action in MOVE_ACTIONS:
+    if action in ("twist", "set_twist"):
+        return await raid.set_twist(
+            vx_mms=cmd.vx_mms or 0.0,
+            vz_mms=cmd.vz_mms or 0.0,
+            omega_mrad_s=cmd.omega_mrad_s or 0.0,
+            duration_s=cmd.duration_s,
+        )
+
+    elif action == "goto_delta":
+        ok = await raid.goto_delta(
+            dx_mm=cmd.dx_mm or 0.0,
+            dz_mm=cmd.dz_mm or 0.0,
+            dpsi_mrad=cmd.dpsi_mrad or 0.0,
+            max_v_mms=cmd.max_v_mms or 80.0,
+        )
+        return {"status": "ok" if ok else "error", "action": "goto_delta"}
+
+    elif action in ("body_pose", "set_body_pose"):
+        ok = await raid.set_body_pose(
+            dx=cmd.dx or 0.0,
+            dy=cmd.dy or 0.0,
+            dz=cmd.dz or 0.0,
+            roll=cmd.roll or 0.0,
+            pitch=cmd.pitch or 0.0,
+            yaw=cmd.yaw or 0.0,
+        )
+        return {"status": "ok" if ok else "error", "action": "set_body_pose"}
+
+    elif action in ("leg_vectors", "set_leg_vectors"):
+        ok = await raid.set_leg_vectors(
+            leg_mask=cmd.leg_mask if cmd.leg_mask is not None else 0x0F,
+            mode=cmd.mode or 0,
+            vectors=cmd.vectors or [],
+        )
+        return {"status": "ok" if ok else "error", "action": "set_leg_vectors"}
+
+    elif action == "reset_odom":
+        ok = await raid.reset_odom()
+        return {"status": "ok" if ok else "error", "action": "reset_odom"}
+
+    elif action in MOVE_ACTIONS:
         direction = cmd.direction or action
         if direction == "move":
             direction = "forward"
@@ -56,7 +113,7 @@ async def post_command(cmd: CommandRequest) -> dict[str, Any]:
         return {"status": "ok" if ok else "error", "action": "set_speed", "speed": speed_val}
 
     elif action in ("stop", "estop"):
-        ok = await raid.stop()
+        ok = await raid.stop(immediate=(action == "estop" or bool(cmd.immediate)))
         return {"status": "ok" if ok else "error", "action": "stop"}
 
     elif action in ("gait", "set_gait"):
