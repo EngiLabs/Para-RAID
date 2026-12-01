@@ -153,6 +153,10 @@ async def post_command(cmd: CommandRequest) -> dict[str, Any]:
         ok = await raid.capture_photo()
         return {"status": "ok" if ok else "error", "action": "photo_request"}
 
+    elif action in ("start_video", "video"):
+        ok = await raid.start_video()
+        return {"status": "ok" if ok else "error", "action": "start_video"}
+
     elif action in ("goto", "navigate_to"):
         if cmd.x is None or cmd.y is None:
             raise HTTPException(status_code=400, detail="x and y coordinates are required for navigation")

@@ -35,6 +35,8 @@ class WebRTCHandler:
 
         @self._pc.on("connectionstatechange")
         async def on_state_change():
+            if not self._pc:
+                return
             state = self._pc.connectionState
             logger.info("WebRTC connection state: %s", state)
             if state in ("failed", "closed"):
@@ -46,14 +48,22 @@ class WebRTCHandler:
         await self._pc.setLocalDescription(answer)
         return self._pc.localDescription
 
+    @property
+    def is_streaming(self) -> bool:
+        return (
+            self._pc is not None
+            and self._pc.connectionState in ("new", "connecting", "connected")
+        )
+
     async def _consume_video(self, track: MediaStreamTrack) -> None:
         try:
             while True:
                 frame = await track.recv()
                 img = frame.to_ndarray(format="bgr24")
                 await self.pipeline.process_frame(img)
-                _, buffer = cv2.imencode(".jpg", img)
-                await state_snapshot.store_frame(buffer.tobytes())
+                ok, buffer = cv2.imencode(".jpg", img)
+                if ok:
+                    await state_snapshot.store_frame(buffer.tobytes())
         except asyncio.CancelledError:
             pass
         except Exception as e:

@@ -161,11 +161,15 @@ class Snapshot:
         async with self._frame_cond:
             self._frame_cond.notify_all()
 
-    async def get_snapshot(self) -> bytes | None:
+    async def get_snapshot_with_seq(self) -> tuple[int, bytes | None]:
         async with self._lock:
-            return self.last_frame
+            return self._frame_seq, self.last_frame
 
-    async def wait_next_frame(self, after_seq: int, timeout: float = 2.0) -> bytes | None:
+    async def get_snapshot(self) -> bytes | None:
+        _, frame = await self.get_snapshot_with_seq()
+        return frame
+
+    async def wait_next_frame_seq(self, after_seq: int, timeout: float = 2.0) -> tuple[int, bytes | None]:
         async def _wait() -> None:
             async with self._frame_cond:
                 await self._frame_cond.wait_for(lambda: self._frame_seq > after_seq)
@@ -173,8 +177,12 @@ class Snapshot:
         try:
             await asyncio.wait_for(_wait(), timeout=timeout)
         except asyncio.TimeoutError:
-            return None
-        return await self.get_snapshot()
+            return after_seq, None
+        return await self.get_snapshot_with_seq()
+
+    async def wait_next_frame(self, after_seq: int, timeout: float = 2.0) -> bytes | None:
+        _, frame = await self.wait_next_frame_seq(after_seq, timeout=timeout)
+        return frame
 
     def to_dict(self) -> dict[str, Any]:
         age_s = self.telemetry_age_s()

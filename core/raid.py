@@ -71,6 +71,9 @@ class Raid:
     async def send_photo_request(self) -> bool:
         return await self._send_raw({"type": "photo_request"})
 
+    async def start_video(self) -> bool:
+        return await self._send_raw({"type": "start_video"})
+
     async def send_text_command(self, text: str, execute: bool = True, wait_execution: bool = True, timeout: float | None = None) -> dict[str, Any]:
         if not self._ws:
             return {"status": "error", "detail": "unit not connected"}

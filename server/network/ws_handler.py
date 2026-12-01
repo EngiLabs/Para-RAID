@@ -8,11 +8,9 @@ from base64 import b64decode
 
 from core.raid import raid
 from core.state import state_snapshot
-from server.network.webrtc_handler import WebRTCHandler
+from server.network.webrtc_handler import webrtc_handler
 
 logger = logging.getLogger(__name__)
-
-webrtc_handler = WebRTCHandler()
 
 
 async def handle_ws_message(raw: str) -> dict[str, Any] | None:
