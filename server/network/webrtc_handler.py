@@ -19,38 +19,49 @@ class WebRTCHandler:
         self._relay = MediaRelay()
         self.pipeline = VisionPipeline()
         self._consume_task: asyncio.Task | None = None
+        self._offer_lock = asyncio.Lock()
+        self._negotiating = False
 
     async def handle_offer(self, sdp: str, sdp_type: str) -> RTCSessionDescription:
-        if self._pc:
-            await self.close()
+        async with self._offer_lock:
+            self._negotiating = True
+            try:
+                if self._pc:
+                    await self.close()
 
-        self._pc = RTCPeerConnection()
+                pc = RTCPeerConnection()
+                self._pc = pc
 
-        @self._pc.on("track")
-        async def on_track(track: MediaStreamTrack):
-            if track.kind == "video":
-                logger.info("video track received from robot")
-                subscribed_track = self._relay.subscribe(track)
-                self._consume_task = asyncio.create_task(self._consume_video(subscribed_track))
+                @pc.on("track")
+                async def on_track(track: MediaStreamTrack):
+                    if track.kind == "video" and self._pc is pc:
+                        logger.info("video track received from robot")
+                        subscribed_track = self._relay.subscribe(track)
+                        self._consume_task = asyncio.create_task(self._consume_video(subscribed_track))
 
-        @self._pc.on("connectionstatechange")
-        async def on_state_change():
-            if not self._pc:
-                return
-            state = self._pc.connectionState
-            logger.info("WebRTC connection state: %s", state)
-            if state in ("failed", "closed"):
-                await self.close()
+                @pc.on("connectionstatechange")
+                async def on_state_change():
+                    state = pc.connectionState
+                    logger.info("WebRTC connection state: %s", state)
+                    if state in ("failed", "closed") and self._pc is pc:
+                        await self.close()
 
-        offer = RTCSessionDescription(sdp=sdp, type=sdp_type)
-        await self._pc.setRemoteDescription(offer)
-        answer = await self._pc.createAnswer()
-        await self._pc.setLocalDescription(answer)
-        return self._pc.localDescription
+                offer = RTCSessionDescription(sdp=sdp, type=sdp_type)
+                await pc.setRemoteDescription(offer)
+                answer = await pc.createAnswer()
+                await pc.setLocalDescription(answer)
+
+                if self._pc is not pc:
+                    await pc.close()
+                    raise RuntimeError("WebRTC connection closed during offer negotiation")
+
+                return pc.localDescription
+            finally:
+                self._negotiating = False
 
     @property
     def is_streaming(self) -> bool:
-        return (
+        return self._negotiating or (
             self._pc is not None
             and self._pc.connectionState in ("new", "connecting", "connected")
         )
@@ -75,17 +86,19 @@ class WebRTCHandler:
         logger.debug("adding ICE candidate: %s", candidate)
 
     async def close(self) -> None:
-        if self._consume_task and not self._consume_task.done():
-            self._consume_task.cancel()
+        task = self._consume_task
+        self._consume_task = None
+        if task and not task.done():
+            task.cancel()
             try:
-                await self._consume_task
+                await task
             except asyncio.CancelledError:
                 pass
-            self._consume_task = None
 
-        if self._pc:
-            await self._pc.close()
-            self._pc = None
+        pc = self._pc
+        self._pc = None
+        if pc:
+            await pc.close()
 
 
 webrtc_handler = WebRTCHandler()

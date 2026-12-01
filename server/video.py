@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import AsyncIterator
 
@@ -12,19 +13,26 @@ from server.network.webrtc_handler import webrtc_handler
 
 router = APIRouter()
 
-_START_VIDEO_COOLDOWN_S = 5.0
+_START_VIDEO_COOLDOWN_S = 20.0
 _last_start_attempt: float = 0.0
+_start_lock = asyncio.Lock()
+
+
+def reset_video_cooldown() -> None:
+    global _last_start_attempt
+    _last_start_attempt = 0.0
 
 
 async def _ensure_video_started() -> None:
     global _last_start_attempt
-    if not raid.is_connected or webrtc_handler.is_streaming:
-        return
-    now = time.monotonic()
-    if now - _last_start_attempt < _START_VIDEO_COOLDOWN_S:
-        return
-    _last_start_attempt = now
-    await raid.start_video()
+    async with _start_lock:
+        if not raid.is_connected or webrtc_handler.is_streaming:
+            return
+        now = time.monotonic()
+        if now - _last_start_attempt < _START_VIDEO_COOLDOWN_S:
+            return
+        _last_start_attempt = now
+        await raid.start_video()
 
 
 def _mjpeg_part(frame: bytes) -> bytes:
@@ -53,7 +61,7 @@ async def _frame_stream(request: Request) -> AsyncIterator[bytes]:
 @router.get("/video")
 async def video_page() -> FileResponse:
     await _ensure_video_started()
-    return FileResponse("html/video.html", headers={"Cache-Control": "no-store"})
+    return FileResponse("server/html/video.html", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/video/stream")
