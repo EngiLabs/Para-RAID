@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -8,10 +7,11 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from core.raid import raid
 from core.state import state_snapshot
+from server.network.webrtc_handler import webrtc_handler
 from server.network.ws_handler import handle_ws_message
 
 from .api import api_router
-from .video import router as video_router
+from .video import reset_video_cooldown, router as video_router
 
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,7 @@ app.include_router(video_router)
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     raid.bind(ws)
+    reset_video_cooldown()
     await state_snapshot.set_connected(True)
     logger.info("unit connected via WS")
 
@@ -34,11 +35,13 @@ async def websocket_endpoint(ws: WebSocket) -> None:
             raw = await ws.receive_text()
             response = await handle_ws_message(raw)
             if response:
-                await ws.send_text(json.dumps(response))
+                await raid._send_raw(response)
     except WebSocketDisconnect:
         logger.info("unit disconnected")
     finally:
         raid.unbind()
+        await webrtc_handler.close()
+        reset_video_cooldown()
         await state_snapshot.set_connected(False)
 
 
