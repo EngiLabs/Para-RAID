@@ -23,6 +23,7 @@ class Raid:
         self._navigator = Navigator()
         self._pending_text_ack: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._pending_text: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self._send_lock: asyncio.Lock = asyncio.Lock()
 
     def bind(self, ws: WebSocket) -> None:
         self._ws = ws
@@ -49,17 +50,18 @@ class Raid:
         state_snapshot.nav_active = False
 
     async def _send_raw(self, message: dict[str, Any]) -> bool:
-        if not self._ws:
-            logger.warning("can't send WS message '%s': no WS connection", message.get("type"))
-            return False
-        try:
-            raw_data = json_dumps(message)
-            await self._ws.send_text(raw_data)
-            logger.debug("sent WS message: %s", raw_data)
-            return True
-        except:
-            logger.exception("failed to send WS message '%s'", message.get("type"))
-            return False
+        async with self._send_lock:
+            if not self._ws:
+                logger.warning("can't send WS message '%s': no WS connection", message.get("type"))
+                return False
+            try:
+                raw_data = json_dumps(message)
+                await self._ws.send_text(raw_data)
+                logger.debug("sent WS message: %s", raw_data)
+                return True
+            except:
+                logger.exception("failed to send WS message '%s'", message.get("type"))
+                return False
 
     async def send_command(self, command: str, payload: dict[str, Any] | None = None) -> bool:
         return await self._send_raw({
@@ -73,6 +75,13 @@ class Raid:
 
     async def start_video(self) -> bool:
         return await self._send_raw({"type": "start_video"})
+
+    async def send_webrtc_answer(self, sdp: str, sdp_type: str) -> bool:
+        return await self._send_raw({
+            "type": "webrtc_answer",
+            "sdp": sdp,
+            "sdp_type": sdp_type,
+        })
 
     async def send_text_command(self, text: str, execute: bool = True, wait_execution: bool = True, timeout: float | None = None) -> dict[str, Any]:
         if not self._ws:

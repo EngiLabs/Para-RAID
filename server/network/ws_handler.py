@@ -27,7 +27,7 @@ async def handle_ws_message(raw: str) -> dict[str, Any] | None:
     elif msg_type == "status":
         await _handle_status(message)
     elif msg_type == "webrtc_offer":
-        return await _handle_webrtc_offer(message)
+        asyncio.create_task(_handle_webrtc_offer(message))
     elif msg_type == "ice_candidate":
         await _handle_ice_candidate(message)
     elif msg_type == "photo_response":
@@ -58,15 +58,14 @@ async def _handle_status(message: dict[str, Any]) -> None:
     logger.debug("status update: %s", payload)
 
 
-async def _handle_webrtc_offer(message: dict[str, Any]) -> dict[str, Any]:
+async def _handle_webrtc_offer(message: dict[str, Any]) -> None:
     sdp = message.get("sdp", "")
     sdp_type = message.get("sdp_type", "offer")
-    answer = await webrtc_handler.handle_offer(sdp, sdp_type)
-    return {
-        "type": "webrtc_answer",
-        "sdp": answer.sdp,
-        "sdp_type": answer.type
-    }
+    try:
+        answer = await webrtc_handler.handle_offer(sdp, sdp_type)
+        await raid.send_webrtc_answer(answer.sdp, answer.type)
+    except Exception:
+        logger.exception("failed to handle WebRTC offer")
 
 
 async def _handle_ice_candidate(message: dict[str, Any]) -> None:
