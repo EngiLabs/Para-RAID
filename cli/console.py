@@ -117,7 +117,7 @@ class CLI:
 
     async def stop_robot(self) -> None:
         try:
-            await self.send_command({"action": "stop"})
+            await self.send_command({"action": "estop", "immediate": True})
             console.print("[bold red]emergency stop has been casted[/bold red]")
         except Exception as e:
             console.print(f"[bold red]: {e}[/bold red]")
@@ -153,54 +153,39 @@ class CLI:
         table.add_column("dscr", style="white")
 
         table.add_row(
-            "forward / fwd / w",
-            "forward 3m / fwd 50cm / w 2s / forward",
-            "forward movement by distance (m, cm, mm), time (s, ms) or continuously",
+            "twist",
+            "twist 0 80 / twist 0 80 0 2s / twist 0 0 500 1500ms",
+            "set velocity: <vx_mms> <vz_mms> [omega_mrad_s] [duration_s|ms]",
         )
         table.add_row(
-            "backward / bwd / s",
-            "backward 4m / bwd 1s / s",
-            "backward movement by distance (m, cm, mm), time (s, ms) or continuously",
+            "goto_delta",
+            "goto_delta 0 200 / goto_delta 0 200 1570 80",
+            "relative move: <dx_mm> <dz_mm> [dpsi_mrad] [max_v_mms]",
         )
         table.add_row(
-            "left / a",
-            "left 1m / left 2s / a",
-            "left shift",
-        )
-        table.add_row(
-            "right / d",
-            "right 1m / right 2s / d",
-            "right shift",
-        )
-        table.add_row(
-            "stop / halt / x / Ctrl+C",
+            "stop / halt / x",
             "",
-            "immediatly stop all movements",
+            "gracefully stop movement",
         )
         table.add_row(
-            "speed",
-            "speed 200",
-            "set current movement speed (conventional units: 1-255)",
+            "estop / Ctrl+C",
+            "",
+            "immediately stop all movement",
         )
         table.add_row(
             "gait",
-            "gait push, gait trot, gait creep",
+            "gait push / gait trot / gait creep",
             "switch the gait",
         )
         table.add_row(
-            "home",
-            "",
-            "return servos to default position",
+            "body_pose",
+            "body_pose 0 0 0 0 0.1 0",
+            "body offset & tilt: <dx> <dy> <dz> (mm) <roll> <pitch> <yaw> (rad)",
         )
         table.add_row(
-            "relax",
-            "",
-            "relax servos",
-        )
-        table.add_row(
-            "wake",
-            "",
-            "servos hold and power (!relax)",
+            "leg_vectors",
+            "leg_vectors 15 0 0 0 0 ... (12 vals)",
+            "direct leg control: <mask 0..15> <mode 0=mm|1=mm/s> + 4×(x y z)",
         )
         table.add_row(
             "pose",
@@ -208,24 +193,54 @@ class CLI:
             "set 12 joint angles in deg: RF, LF, RB, LB × (phi, alpha, beta)",
         )
         table.add_row(
-            "led",
-            "led on / led off",
-            "LED controls",
+            "home",
+            "",
+            "return servos to default home position",
+        )
+        table.add_row(
+            "relax",
+            "",
+            "relax (detach) all servos",
+        )
+        table.add_row(
+            "wake",
+            "",
+            "re-attach and hold servos (!relax)",
+        )
+        table.add_row(
+            "reset_odom",
+            "",
+            "reset odometry and server position to (0, 0, 0)",
+        )
+        table.add_row(
+            "speed",
+            "speed 200",
+            "set speed for NLU / goto navigation (1-255)",
+        )
+        table.add_row(
+            "goto / nav",
+            "goto 1.5 2.0",
+            "navigate to map coordinates {X, Y} in meters",
+        )
+        table.add_row(
+            "say / nlu / text",
+            "say иди вперёд 1 метр и сделай фото",
+            "send Russian natural-language command to NLU",
         )
         table.add_row(
             "photo",
             "photo / photo my_shot.jpg",
-            "request a photo and save it",
+            "request a photo from camera and save it",
         )
         table.add_row(
-            "goto",
-            "goto 1.5 2.0",
-            "proceeding a move to coordinates {X, Y}",
+            "video",
+            "",
+            "start WebRTC video stream from unit",
         )
         table.add_row(
             "status / telemetry",
             "",
-            "telemetry debug print",
+            "show unit status and latest telemetry",
         )
         table.add_row(
             "help / ?",
@@ -235,7 +250,7 @@ class CLI:
         table.add_row(
             "exit / quit / Ctrl+D",
             "",
-            "literally",
+            "exit CLI",
         )
 
         console.print(table)
@@ -252,6 +267,9 @@ class CLI:
         connected = self.latest_status.get("connected", False)
         table.add_row("connection", "W" if connected else "L")
 
+        age_s = self.latest_status.get("telemetry_age_s")
+        table.add_row("telemetry age", f"{age_s:.1f}s ago" if age_s is not None else "no data yet")
+
         telem = self.latest_status.get("telemetry", {})
         table.add_row("IR", str(telem.get("ir_sensors", [])))
         table.add_row(
@@ -259,7 +277,10 @@ class CLI:
             f"R={telem.get('imu_roll', 0.0):.1f}° P={telem.get('imu_pitch', 0.0):.1f}° Y={telem.get('imu_yaw', 0.0):.1f}°",
         )
         table.add_row("IMU accel/gyro", f"{telem.get('imu_accel', [])} / {telem.get('imu_gyro', [])}")
+        table.add_row("odom delta", str(telem.get("odom_delta", {})))
+        table.add_row("status flags", f"0x{int(telem.get('status_flags', 0)):02X}")
         table.add_row("GAIT", str(self.latest_status.get("current_gait", "-")))
+        table.add_row("nav active", "yes" if self.latest_status.get("nav_active") else "no")
 
         pos = self.latest_status.get("position", {})
         table.add_row("(X, Y)", f"({pos.get('x', 0.0):.2f}, {pos.get('y', 0.0):.2f})")
@@ -362,12 +383,21 @@ async def run_cli() -> None:
                 else:
                     res = await cli.send_command(cmd_data)
                     if res.get("status") == "ok":
-                        if res.get("timed"):
-                            dur = res.get("duration_s")
-                            dist = res.get("distance_m")
-                            dir_name = res.get("direction")
-                            dist_str = f" ({dist}m)" if dist else ""
-                            console.print(f"[bold green]> moving {dir_name}{dist_str} started (timeout: {dur}s)...[/bold green]")
+                        if action == "twist":
+                            vx = res.get("vx_mms", 0.0)
+                            vz = res.get("vz_mms", 0.0)
+                            omega = res.get("omega_mrad_s", 0.0)
+                            if res.get("timed"):
+                                dur = res.get("duration_s")
+                                console.print(
+                                    f"[bold green]> twist (vx={vx}, vz={vz} mm/s, omega={omega} mrad/s) "
+                                    f"started (duration: {dur}s)...[/bold green]"
+                                )
+                            else:
+                                console.print(
+                                    f"[bold green]> twist (vx={vx}, vz={vz} mm/s, omega={omega} mrad/s) "
+                                    f"started (continuous)[/bold green]"
+                                )
                         else:
                             console.print(f"[green][OK]: {action}[/green]")
                     else:
