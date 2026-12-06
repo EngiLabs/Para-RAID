@@ -3,15 +3,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import time
 import uuid
 from json import dumps as json_dumps
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import WebSocket
 
+import config
 from config import DIRECTION_ID_MAP, GAIT_MAP, MAX_LINEAR_SPEED_MMS, SECONDS_PER_90_DEG, TEXT_RPC_TIMEOUT
 from core.state import state_snapshot
-from vision.navigator import Navigator
+from vision.navigator import Navigator, Waypoint
+
+if TYPE_CHECKING:
+    from vision.pipeline import VisionPipeline
+    from vision.traversability import TraversabilityGrid
 
 logger = logging.getLogger(__name__)
 
@@ -21,9 +27,18 @@ class Raid:
         self._ws: WebSocket | None = None
         self._nav_task: asyncio.Task[bool] | None = None
         self._navigator = Navigator()
+        self._vision_pipeline: VisionPipeline | None = None
         self._pending_text_ack: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._pending_text: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._send_lock: asyncio.Lock = asyncio.Lock()
+
+    def bind_vision(self, pipeline: VisionPipeline) -> None:
+        self._vision_pipeline = pipeline
+
+    def _get_traversability_grid(self) -> TraversabilityGrid | None:
+        if self._vision_pipeline is not None:
+            return self._vision_pipeline.traversability
+        return None
 
     def bind(self, ws: WebSocket) -> None:
         self._ws = ws
@@ -282,7 +297,9 @@ class Raid:
         })
 
     async def reset_odom(self) -> bool:
-        await state_snapshot.update_position(0.0, 0.0, 0.0)
+        await state_snapshot.update_position(0.0, 0.0, 0.0, 0.0)
+        if self._vision_pipeline is not None:
+            await self._vision_pipeline.reset_map()
         return await self.send_command("reset_odom")
 
     async def stop(self, immediate: bool = False) -> bool:
@@ -292,7 +309,23 @@ class Raid:
     async def set_gait(self, gait: str) -> bool:
         gait_name = gait.lower()
         gait_id = GAIT_MAP.get(gait_name, 0)
+        state_snapshot.current_gait = gait_name
         return await self.send_command("set_gait", {"gait": gait_name, "gait_id": gait_id})
+
+    async def set_gait_params(self, gait: str, cycle_ms: int = 1200, lift_mm: int = 26, com_shift_mm: int = 12) -> bool:
+        gait_name = gait.lower()
+        gait_id = GAIT_MAP.get(gait_name, 0)
+        state_snapshot.current_gait = gait_name
+        return await self.send_command(
+            "set_gait_params",
+            {
+                "gait": gait_name,
+                "gait_id": gait_id,
+                "cycle_ms": int(cycle_ms),
+                "lift_mm": int(lift_mm),
+                "com_shift_mm": int(com_shift_mm),
+            },
+        )
 
     async def set_pose(self, angles: list[float]) -> bool:
         if len(angles) != 12:
@@ -320,44 +353,143 @@ class Raid:
     async def capture_photo(self) -> bool:
         return await self.send_photo_request()
 
-    async def _run_navigation(self, goal_x: float, goal_y: float) -> bool:
-        state_snapshot.nav_active = True
-        try:
+    @staticmethod
+    def _select_lookahead(cur_x: float, cur_y: float, waypoints: list[Waypoint], lookahead_m: float = 0.28) -> Waypoint:
+        if not waypoints:
+            return Waypoint(cur_x, cur_y)
+        for wp in waypoints[1:]:
+            if math.hypot(wp.x - cur_x, wp.y - cur_y) >= lookahead_m:
+                return wp
+        return waypoints[-1]
+
+    async def _scan_surroundings(self, goal_x: float, goal_y: float, grid: TraversabilityGrid) -> list[Waypoint]:
+        logger.info("Path blocked; starting in-place 360 deg visual scan")
+        for step_idx in range(6):
+            await self.set_twist(0.0, 0.0, 650.0)
+            await asyncio.sleep(1.1)
+            await self.send_command("stop", {"immediate": False})
+            await asyncio.sleep(0.35)
+
             pos = state_snapshot.position
-            waypoints = await self._navigator.plan_path(pos.x, pos.y, goal_x, goal_y)
-            cur_x, cur_y, cur_heading = pos.x, pos.y, pos.heading
+            plan = self._navigator.plan_path_sync(pos.x, pos.y, goal_x, goal_y, grid=grid)
+            if plan.found and len(plan.waypoints) >= 2:
+                logger.info("Path recovered after scan step %d/6", step_idx + 1)
+                return plan.waypoints
+        return []
 
-            for wp in waypoints[1:]:
-                dx = wp.x - cur_x
-                dy = wp.y - cur_y
-                dist = math.hypot(dx, dy)
-                if dist < 0.05:
-                    continue
+    async def _run_navigation(self, goal_x: float, goal_y: float) -> bool:
+        dt = 1.0 / max(1.0, float(config.NAV_LOOP_HZ))
+        goal_tol_m = 0.08
+        replan_interval_s = 0.5
+        max_nav_time_s = 120.0
+        ramp_gait_active = False
 
-                target_heading = math.degrees(math.atan2(dy, dx))
-                delta_deg = ((target_heading - cur_heading + 180.0) % 360.0) - 180.0
-                if abs(delta_deg) >= 5.0:
-                    turn_dir = "turn_left" if delta_deg > 0 else "turn_right"
-                    turn_dur = round((abs(delta_deg) / 90.0) * SECONDS_PER_90_DEG, 2)
-                    res = await self.move_timed(turn_dir, duration_s=turn_dur)
-                    if res.get("status") != "ok":
+        await state_snapshot.set_navigation_state(
+            active=True,
+            path=[],
+            goal={"x": round(goal_x, 3), "y": round(goal_y, 3)},
+        )
+
+        grid = self._get_traversability_grid()
+        start_ts = time.monotonic()
+        last_replan_ts = 0.0
+        waypoints: list[Waypoint] = []
+
+        try:
+            while True:
+                now = time.monotonic()
+                if now - start_ts > max_nav_time_s:
+                    logger.warning("Navigation timed out after %.1fs", max_nav_time_s)
+                    return False
+
+                pos = state_snapshot.position
+                dist_to_goal = math.hypot(goal_x - pos.x, goal_y - pos.y)
+                if dist_to_goal <= goal_tol_m:
+                    logger.info("Navigation goal (%.2f, %.2f) reached (err=%.3fm)", goal_x, goal_y, dist_to_goal)
+                    return True
+
+                # 1  IMU tilt safety & ramp gait adaptation (ONLY when IMU is active)
+                tilt_deg = 0.0
+                if state_snapshot.imu_active:
+                    tilt_deg = max(abs(state_snapshot.telemetry.imu_roll), abs(state_snapshot.telemetry.imu_pitch))
+                    if tilt_deg > config.CLIMB_MAX_SLOPE_DEG:
+                        logger.warning(
+                            "IMU tilt %.1f deg exceeds limit %.1f deg -> emergency stop",
+                            tilt_deg,
+                            config.CLIMB_MAX_SLOPE_DEG,
+                        )
+                        await self.send_command("stop", {"immediate": True})
                         return False
-                    await asyncio.sleep(turn_dur + 0.15)
-                    cur_heading = target_heading
 
-                res = await self.move_timed("forward", distance_m=dist)
+                # 2  plan or replan path (periodic, on newly detected obstacle, or visual slip warning)
+                if not waypoints \
+                    or (now - last_replan_ts) >= replan_interval_s \
+                    or state_snapshot.slip_warning \
+                    or (grid is not None and not self._navigator.is_path_clear(waypoints, grid)):
+                    plan = self._navigator.plan_path_sync(pos.x, pos.y, goal_x, goal_y, grid=grid)
+                    last_replan_ts = now
+                    if plan.found and len(plan.waypoints) >= 2:
+                        waypoints = plan.waypoints
+                    elif grid is not None:
+                        await self.send_command("stop", {"immediate": False})
+                        waypoints = await self._scan_surroundings(goal_x, goal_y, grid)
+                        if not waypoints:
+                            logger.warning("no traversable path found to (%.2f, %.2f)", goal_x, goal_y)
+                            return False
+                    else:
+                        return False
+
+                    await state_snapshot.set_navigation_state(
+                        active=True,
+                        path=[wp.to_dict() for wp in waypoints],
+                        goal={"x": round(goal_x, 3), "y": round(goal_y, 3)},
+                    )
+
+                # 3  select lookahead target and adapt gait for ramps
+                target_wp = self._select_lookahead(pos.x, pos.y, waypoints, lookahead_m=0.28)
+                on_ramp_now = target_wp.on_ramp or (state_snapshot.imu_active and tilt_deg > 6.0)
+                if on_ramp_now and not ramp_gait_active:
+                    await self.set_gait_params("creep", cycle_ms=1200, lift_mm=45, com_shift_mm=12)
+                    ramp_gait_active = True
+                elif not on_ramp_now and ramp_gait_active and (not state_snapshot.imu_active or tilt_deg <= 4.0):
+                    await self.set_gait_params("push", cycle_ms=1200, lift_mm=26, com_shift_mm=12)
+                    ramp_gait_active = False
+
+                # 4  compute SET_TWIST velocity command (turn-first so front camera sees ahead)
+                dx = target_wp.x - pos.x
+                dy = target_wp.y - pos.y
+                target_heading = math.degrees(math.atan2(dy, dx))
+                err_deg = ((target_heading - pos.heading + 180.0) % 360.0) - 180.0
+                err_rad = math.radians(err_deg)
+
+                kp_omega = 1.6
+                omega_mrad_s = max(-950.0, min(950.0, kp_omega * err_rad * 1000.0))
+
+                if abs(err_deg) > 35.0:
+                    vx_mms = 0.0
+                    vz_mms = 0.0
+                else:
+                    base_v = min(float(state_snapshot.current_speed_mms), float(MAX_LINEAR_SPEED_MMS))
+                    if ramp_gait_active:
+                        base_v = min(base_v, 60.0)
+                    slowdown = min(1.0, dist_to_goal / 0.25)
+                    align_factor = max(0.25, math.cos(err_rad))
+                    vx_mms = 0.0
+                    vz_mms = max(20.0, base_v * slowdown * align_factor)
+
+                res = await self.set_twist(vx_mms=vx_mms, vz_mms=vz_mms, omega_mrad_s=omega_mrad_s)
                 if res.get("status") != "ok":
                     return False
-                await asyncio.sleep(float(res.get("duration_s", 0.0)) + 0.15)
-                cur_x, cur_y = wp.x, wp.y
-                await state_snapshot.update_position(cur_x, cur_y, cur_heading)
 
-            return True
+                await asyncio.sleep(dt)
         except asyncio.CancelledError:
-            await self.send_command("stop")
+            await self.send_command("stop", {"immediate": False})
             raise
         finally:
-            state_snapshot.nav_active = False
+            await self.send_command("stop", {"immediate": False})
+            if ramp_gait_active:
+                await self.set_gait_params("push", cycle_ms=1200, lift_mm=26, com_shift_mm=12)
+            await state_snapshot.set_navigation_state(active=False, path=[], goal=None)
 
     async def navigate_to(self, x: float, y: float, wait: bool = False) -> bool:
         if not self._ws:
