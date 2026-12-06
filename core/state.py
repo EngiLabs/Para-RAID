@@ -31,7 +31,7 @@ class Snapshot:
     connected: bool = False
     telemetry: Telemetry = field(default_factory=Telemetry)
     position: Position = field(default_factory=Position)
-    current_gait: str = "walk"
+    current_gait: str = "push"
     current_speed: int = 255
     nav_active: bool = False
     map_points: list[dict[str, Any]] = field(default_factory=list)

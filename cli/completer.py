@@ -21,7 +21,7 @@ def create_cli_completer() -> NestedCompleter:
         "halt": None,
         "speed": {"50": None, "100": None, "150": None, "200": None, "255": None},
         "gait": {
-            "walk": None,
+            "push": None,
             "trot": None,
             "creep": None,
         },

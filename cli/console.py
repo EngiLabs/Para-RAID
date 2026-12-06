@@ -184,7 +184,7 @@ class CLI:
         )
         table.add_row(
             "gait",
-            "gait walk, gait trot, gait creep",
+            "gait push, gait trot, gait creep",
             "switch the gait",
         )
         table.add_row(
