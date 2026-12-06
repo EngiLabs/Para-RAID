@@ -59,6 +59,8 @@ class VisionPipeline:
         self._map_cond = asyncio.Condition()
         self._fps_ema: float = 0.0
         self._last_frame_done_ts: float | None = None
+        self._prev_gray_smooth: np.ndarray | None = None
+        self._prev_depth_smooth: np.ndarray | None = None
 
     @property
     def model_ready(self) -> bool:
@@ -97,7 +99,7 @@ class VisionPipeline:
         ).to(self._device)
         self._model.eval()
 
-        # Warmup pass with a dummy 480x640 RGB frame
+        # warmup pass with a dummy 480x640 RGB frame
         dummy = np.zeros((480, 640, 3), dtype=np.uint8)
         _ = self._run_inference(dummy)
         self._model_ready = True
@@ -123,6 +125,8 @@ class VisionPipeline:
             self.point_cloud.clear()
             self.traversability.reset()
             self.odometry.reset(0.0, 0.0, 0.0, 0.0)
+            self._prev_gray_smooth = None
+            self._prev_depth_smooth = None
             state_snapshot.map_point_count = 0
         async with self._map_cond:
             self._map_cond.notify_all()
@@ -172,8 +176,38 @@ class VisionPipeline:
                 align_corners=False,
             ).squeeze(1)
 
-        depth_m = prediction[0].float().cpu().numpy()
-        return depth_m.astype(np.float32, copy=False)
+        depth_m = prediction[0].float().cpu().numpy().astype(np.float32, copy=False)
+        if config.DEPTH_SCALE != 1.0:
+            depth_m = depth_m * float(config.DEPTH_SCALE)
+        return depth_m
+
+    def _smooth_depth_temporal(self, bgr_frame: np.ndarray, depth_m: np.ndarray) -> np.ndarray:
+        """motion-aware EMA depth filter: suppresses static flicker without smearing moving objects"""
+        gray = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2GRAY) if bgr_frame.ndim == 3 else bgr_frame
+        if (
+            self._prev_depth_smooth is None
+            or self._prev_gray_smooth is None
+            or self._prev_depth_smooth.shape != depth_m.shape
+            or self._prev_gray_smooth.shape != gray.shape
+        ):
+            self._prev_gray_smooth = gray
+            self._prev_depth_smooth = depth_m.copy()
+            return depth_m
+
+        diff = cv2.absdiff(gray, self._prev_gray_smooth).astype(np.float32)
+        # static pixels (diff <= 10): alpha = 0.25; changed pixels (diff >= 28): alpha = 1.0
+        alpha = np.clip((diff - 10.0) / 18.0, 0.0, 1.0) * 0.75 + 0.25
+        valid_prev = np.isfinite(self._prev_depth_smooth)
+        valid_cur = np.isfinite(depth_m)
+        blended = np.where(
+            valid_prev & valid_cur,
+            (1.0 - alpha) * self._prev_depth_smooth + alpha * depth_m,
+            depth_m,
+        ).astype(np.float32, copy=False)
+
+        self._prev_gray_smooth = gray
+        self._prev_depth_smooth = blended.copy()
+        return blended
 
     async def process_depth_direct(
         self,
@@ -186,9 +220,10 @@ class VisionPipeline:
         pose_sample = state_snapshot.get_pose_at(ts)
 
         def _sync_geometry() -> tuple[Any, MapUpdateStats]:
+            smooth_depth = self._smooth_depth_temporal(bgr_frame, depth_m)
             odom_est = self.odometry.step(
                 bgr_frame=bgr_frame,
-                depth_m=depth_m,
+                depth_m=smooth_depth,
                 odom_x=pose_sample.x,
                 odom_y=pose_sample.y,
                 odom_heading_deg=pose_sample.heading,
@@ -199,7 +234,7 @@ class VisionPipeline:
             )
 
             pts_body, colors_rgb = self.camera.depth_to_body_points(
-                depth_m=depth_m,
+                depth_m=smooth_depth,
                 bgr_frame=bgr_frame,
                 stride=config.VISION_STRIDE,
                 update_floor_align=not state_snapshot.imu_active,
@@ -218,7 +253,7 @@ class VisionPipeline:
             T_cb = self.camera.cam_to_body_matrix()
             T_cw = T_bw @ T_cb
             T_wc = np.linalg.inv(T_cw).astype(np.float32)
-            h, w = depth_m.shape[:2]
+            h, w = smooth_depth.shape[:2]
             intr = self.camera.intrinsics_for(w, h)
 
             stats = self.point_cloud.update(
@@ -227,7 +262,7 @@ class VisionPipeline:
                 camera_model=self.camera,
                 world_to_cam_4x4=T_wc,
                 intrinsics=intr,
-                depth_m=depth_m,
+                depth_m=smooth_depth,
                 traversability=self.traversability,
                 robot_z=odom_est.z,
                 now_ts=ts,
