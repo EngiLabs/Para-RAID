@@ -128,6 +128,36 @@
     let lastRawPoints = null;
     let lastMeta = null;
 
+    // 3D-editor style keyboard navigation (WASD + Q/E + Shift, layout-independent via e.code)
+    const keysDown = new Set();
+    const moveForward = new THREE.Vector3();
+    const moveRight = new THREE.Vector3();
+    const moveDelta = new THREE.Vector3();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    let lastAnimTime = performance.now();
+
+    function updateKeyboardCamera(dt) {
+      if (keysDown.size === 0) return;
+      const baseSpeed = keysDown.has("ShiftLeft") || keysDown.has("ShiftRight") ? 4.5 : 1.6;
+      const step = baseSpeed * dt;
+
+      camera.getWorldDirection(moveForward);
+      moveRight.crossVectors(moveForward, worldUp).normalize();
+      moveDelta.set(0, 0, 0);
+
+      if (keysDown.has("KeyW")) moveDelta.addScaledVector(moveForward, step);
+      if (keysDown.has("KeyS")) moveDelta.addScaledVector(moveForward, -step);
+      if (keysDown.has("KeyD")) moveDelta.addScaledVector(moveRight, step);
+      if (keysDown.has("KeyA")) moveDelta.addScaledVector(moveRight, -step);
+      if (keysDown.has("KeyE") || keysDown.has("Space")) moveDelta.y += step;
+      if (keysDown.has("KeyQ") || keysDown.has("ControlLeft")) moveDelta.y -= step;
+
+      if (moveDelta.lengthSq() > 0) {
+        camera.position.add(moveDelta);
+        controls.target.add(moveDelta);
+      }
+    }
+
     function applyPointCloud(count, xyz, rgb, labels) {
       lastRawPoints = { count, xyz, rgb, labels };
       const positions = new Float32Array(count * 3);
@@ -198,21 +228,32 @@
       hud.textContent =
         `pts: ${st.points_count ?? 0} | fps: ${st.fps ?? 0} | ` +
         `pose: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}) ${p.heading.toFixed(0)}° | ` +
-        `gait: ${st.gait ?? "-"} | color[C]: ${colorMode}`;
+        `gait: ${st.gait ?? "-"} | color[C]: ${colorMode} | WASD/QE + mouse | R: reset`;
     }
 
     window.addEventListener("keydown", (e) => {
-      if (e.key === "c" || e.key === "C") {
+      if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ShiftLeft", "ShiftRight", "Space", "ControlLeft"].includes(e.code)) {
+        keysDown.add(e.code);
+      }
+      if (e.code === "KeyC") {
         colorMode = colorMode === "rgb" ? "traversability" : "rgb";
         if (lastRawPoints) {
           applyPointCloud(lastRawPoints.count, lastRawPoints.xyz, lastRawPoints.rgb, lastRawPoints.labels);
         }
         if (lastMeta) applyMeta(lastMeta);
-      } else if (e.key === "r" || e.key === "R") {
+      } else if (e.code === "KeyR") {
         camera.position.set(-1.6, 1.8, 1.8);
         controls.target.set(0.5, 0.0, 0.0);
         controls.update();
       }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      keysDown.delete(e.code);
+    });
+
+    window.addEventListener("blur", () => {
+      keysDown.clear();
     });
 
     window.addEventListener("resize", () => {
@@ -257,12 +298,15 @@
 
     connectWS();
 
-    function animate() {
+    function animate(now) {
       requestAnimationFrame(animate);
+      const dt = Math.min(0.1, Math.max(0.0, (now - lastAnimTime) / 1000));
+      lastAnimTime = now;
+      updateKeyboardCamera(dt);
       controls.update();
       renderer.render(scene, camera);
     }
-    animate();
+    requestAnimationFrame(animate);
   </script>
 </body>
 </html>
