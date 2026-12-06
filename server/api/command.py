@@ -117,7 +117,9 @@ async def post_command(cmd: CommandRequest) -> dict[str, Any]:
         return {"status": "ok" if ok else "error", "action": "stop"}
 
     elif action in ("gait", "set_gait"):
-        gait_name = cmd.gait or "walk"
+        gait_name = (cmd.gait or "push").lower()
+        if gait_name not in ("push", "trot", "creep"):
+            raise HTTPException(status_code=400, detail=f"Unknown gait: '{gait_name}'. Allowed: push, trot, creep")
         ok = await raid.set_gait(gait_name)
         if ok:
             state_snapshot.current_gait = gait_name

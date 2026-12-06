@@ -19,7 +19,6 @@ TEXT_RPC_TIMEOUT = float(getenvy("TEXT_RPC_TIMEOUT", "skill issue"))
 
 GAIT_MAP = {
     "push": 0,
-    "walk": 0,
     "trot": 1,
     "creep": 2,
 }

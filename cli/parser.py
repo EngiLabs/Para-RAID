@@ -89,8 +89,6 @@ def parse_command(raw_input: str, current_speed: int = 255) -> dict[str, Any] | 
         if not args:
             raise ValueError("only 'push', 'trot' or 'creep'")
         gait_name = args[0].lower()
-        if gait_name == "walk":
-            gait_name = "push"
         if gait_name not in ("push", "trot", "creep"):
             raise ValueError(f"unknown format: '{gait_name}'\nskill issue, i guess")
         return {"action": "set_gait", "gait": gait_name}
