@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 import cv2
 from aiortc import RTCPeerConnection, RTCSessionDescription, MediaStreamTrack
@@ -70,8 +71,9 @@ class WebRTCHandler:
         try:
             while True:
                 frame = await track.recv()
+                frame_ts = time.monotonic()
                 img = frame.to_ndarray(format="bgr24")
-                await self.pipeline.process_frame(img)
+                await self.pipeline.process_frame(img, ts=frame_ts)
                 ok, buffer = cv2.imencode(".jpg", img)
                 if ok:
                     await state_snapshot.store_frame(buffer.tobytes())
