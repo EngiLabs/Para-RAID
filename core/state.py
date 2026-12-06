@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import math
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -25,7 +26,24 @@ class Telemetry:
 class Position:
     x: float = .0
     y: float = .0
+    z: float = .0
     heading: float = .0
+
+
+@dataclass
+class PoseSample:
+    ts: float
+    x: float
+    y: float
+    z: float
+    heading: float
+    roll: float
+    pitch: float
+
+
+def _interp_angle_deg(a0: float, a1: float, t: float) -> float:
+    diff = ((a1 - a0 + 180.0) % 360.0) - 180.0
+    return ((a0 + diff * t + 180.0) % 360.0) - 180.0
 
 
 @dataclass
@@ -36,6 +54,12 @@ class Snapshot:
     current_gait: str = "push"
     current_speed_mms: float = DEFAULT_SPEED_MMS
     nav_active: bool = False
+    imu_active: bool = False
+    slip_warning: bool = False
+    vision_fps: float = 0.0
+    map_point_count: int = 0
+    active_path: list[dict[str, Any]] = field(default_factory=list)
+    nav_goal: dict[str, float] | None = None
     map_points: list[dict[str, Any]] = field(default_factory=list)
     saved_points: dict[str, Position] = field(default_factory=dict)
     last_frame: bytes | None = None
@@ -47,6 +71,7 @@ class Snapshot:
     _telemetry_cond: asyncio.Condition = field(default_factory=asyncio.Condition, repr=False)
     _frame_seq: int = field(default=0, repr=False)
     _frame_cond: asyncio.Condition = field(default_factory=asyncio.Condition, repr=False)
+    _pose_history: deque[PoseSample] = field(default_factory=lambda: deque(maxlen=256), repr=False)
 
     @property
     def telemetry_seq(self) -> int:
@@ -69,6 +94,11 @@ class Snapshot:
             self._last_telemetry_ts = now
             self._telemetry_seq += 1
 
+            accel_norm = math.sqrt(accel[0] ** 2 + accel[1] ** 2 + accel[2] ** 2)
+            gyro_norm = math.sqrt(gyro[0] ** 2 + gyro[1] ** 2 + gyro[2] ** 2)
+            if accel_norm > 1e-3 or gyro_norm > 1e-3:
+                self.imu_active = True
+
             roll, pitch, yaw = self._estimate_orientation(accel, gyro, dt)
             roll = float(data.get("imu_roll", roll))
             pitch = float(data.get("imu_pitch", pitch))
@@ -90,6 +120,7 @@ class Snapshot:
                     x=round(self.position.x + dx_world_m, 4),
                     y=round(self.position.y + dy_world_m, 4),
                     heading=round(new_heading, 2),
+                    z=self.position.z,
                 )
 
             self.telemetry = Telemetry(
@@ -102,6 +133,7 @@ class Snapshot:
                 odom_delta={"dx_mm": dx_mm, "dz_mm": dz_mm, "dpsi_mrad": dpsi_mrad},
                 status_flags=status_flags,
             )
+            self._record_pose_sample_unlocked(now)
         async with self._telemetry_cond:
             self._telemetry_cond.notify_all()
 
@@ -144,9 +176,86 @@ class Snapshot:
 
         return round(roll, 2), round(pitch, 2), round(yaw, 2)
 
-    async def update_position(self, x: float, y: float, heading: float) -> None:
+    def _record_pose_sample_unlocked(self, ts: float | None = None) -> None:
+        self._pose_history.append(
+            PoseSample(
+                ts=time.monotonic() if ts is None else ts,
+                x=self.position.x,
+                y=self.position.y,
+                z=self.position.z,
+                heading=self.position.heading,
+                roll=self.telemetry.imu_roll if self.imu_active else 0.0,
+                pitch=self.telemetry.imu_pitch if self.imu_active else 0.0,
+            )
+        )
+
+    def get_pose_at(self, ts: float) -> PoseSample:
+        if not self._pose_history:
+            return PoseSample(
+                ts=ts,
+                x=self.position.x,
+                y=self.position.y,
+                z=self.position.z,
+                heading=self.position.heading,
+                roll=self.telemetry.imu_roll if self.imu_active else 0.0,
+                pitch=self.telemetry.imu_pitch if self.imu_active else 0.0,
+            )
+        if ts <= self._pose_history[0].ts:
+            return self._pose_history[0]
+        if ts >= self._pose_history[-1].ts:
+            return self._pose_history[-1]
+        prev = self._pose_history[0]
+        for cur in self._pose_history:
+            if cur.ts >= ts:
+                span = cur.ts - prev.ts
+                if span <= 1e-6:
+                    return cur
+                t = (ts - prev.ts) / span
+                return PoseSample(
+                    ts=ts,
+                    x=prev.x + (cur.x - prev.x) * t,
+                    y=prev.y + (cur.y - prev.y) * t,
+                    z=prev.z + (cur.z - prev.z) * t,
+                    heading=_interp_angle_deg(prev.heading, cur.heading, t),
+                    roll=prev.roll + (cur.roll - prev.roll) * t,
+                    pitch=prev.pitch + (cur.pitch - prev.pitch) * t,
+                )
+            prev = cur
+        return self._pose_history[-1]
+
+    async def update_position(self, x: float, y: float, heading: float, z: float | None = None) -> None:
         async with self._lock:
-            self.position = Position(x=x, y=y, heading=heading)
+            self.position = Position(
+                x=round(float(x), 4),
+                y=round(float(y), 4),
+                heading=round(((float(heading) + 180.0) % 360.0) - 180.0, 2),
+                z=self.position.z if z is None else round(float(z), 4),
+            )
+            self._record_pose_sample_unlocked()
+
+    async def update_fused_pose(self, x: float, y: float, heading: float, z: float = 0.0, slip_warning: bool = False) -> None:
+        async with self._lock:
+            self.position = Position(
+                x=round(float(x), 4),
+                y=round(float(y), 4),
+                heading=round(((float(heading) + 180.0) % 360.0) - 180.0, 2),
+                z=round(float(z), 4),
+            )
+            self.slip_warning = bool(slip_warning)
+            self._record_pose_sample_unlocked()
+
+    async def set_navigation_state(
+        self,
+        active: bool,
+        path: list[dict[str, Any]] | None = None,
+        goal: dict[str, float] | None = None,
+    ) -> None:
+        async with self._lock:
+            self.nav_active = active
+            if path is not None:
+                self.active_path = list(path)
+            if goal is not None or not active:
+                self.nav_goal = goal if active else None
 
     async def set_connected(self, status: bool) -> None:
         async with self._lock:
@@ -205,11 +314,18 @@ class Snapshot:
             "position": {
                 "x": self.position.x,
                 "y": self.position.y,
+                "z": self.position.z,
                 "heading": self.position.heading,
             },
             "current_gait": self.current_gait,
             "current_speed_mms": self.current_speed_mms,
             "nav_active": self.nav_active,
+            "imu_active": self.imu_active,
+            "slip_warning": self.slip_warning,
+            "vision_fps": round(self.vision_fps, 1),
+            "map_point_count": self.map_point_count,
+            "active_path": list(self.active_path),
+            "nav_goal": dict(self.nav_goal) if self.nav_goal else None,
             "has_frame": self.last_frame is not None
         }
 
