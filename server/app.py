@@ -11,15 +11,25 @@ from server.network.webrtc_handler import webrtc_handler
 from server.network.ws_handler import handle_ws_message
 
 from .api import api_router
+from .api.map import map_ws_stream
+from .map_view import router as map_view_router
 from .video import reset_video_cooldown, router as video_router
 
 
 logger = logging.getLogger(__name__)
 
+raid.bind_vision(webrtc_handler.pipeline)
+
 app = FastAPI(title="Para-RAID", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
 
 app.include_router(api_router, prefix="/api")
 app.include_router(video_router)
+app.include_router(map_view_router)
+
+
+@app.websocket("/ws/map")
+async def map_websocket_endpoint(ws: WebSocket) -> None:
+    await map_ws_stream(ws)
 
 
 @app.websocket("/ws")

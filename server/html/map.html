@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SPIDOR 3D Map</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0b0e14;
+      overflow: hidden;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #c8d3e0;
+    }
+    #canvas-host {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #hud {
+      position: fixed;
+      left: 12px;
+      bottom: 12px;
+      padding: 6px 10px;
+      background: rgba(11, 14, 20, 0.72);
+      border: 1px solid rgba(120, 145, 180, 0.25);
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.4;
+      pointer-events: none;
+      user-select: none;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-host"></div>
+  <div id="hud">connecting...</div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    const host = document.getElementById("canvas-host");
+    const hud = document.getElementById("hud");
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0e14);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.05, 100);
+    camera.position.set(-1.6, 1.8, 1.8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    host.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0.5, 0.0, 0.0);
+
+    // Floor grid and world axes (SPIDOR X=fwd -> Three +X, Y=left -> Three -Z, Z=up -> Three +Y)
+    const grid = new THREE.GridHelper(12, 24, 0x2d3a4f, 0x1b2330);
+    scene.add(grid);
+    scene.add(new THREE.AxesHelper(0.4));
+
+    // Point Cloud
+    const pcGeometry = new THREE.BufferGeometry();
+    const pcMaterial = new THREE.PointsMaterial({
+      size: 0.035,
+      vertexColors: true,
+      sizeAttenuation: true,
+    });
+    const pointCloud = new THREE.Points(pcGeometry, pcMaterial);
+    pointCloud.frustumCulled = false;
+    scene.add(pointCloud);
+
+    // Robot marker (chassis + forward arrow)
+    const robotGroup = new THREE.Group();
+    const chassis = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.08, 0.18),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true })
+    );
+    chassis.position.y = 0.08;
+    robotGroup.add(chassis);
+
+    const headingArrow = new THREE.ArrowHelper(
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(0, 0.12, 0),
+      0.32,
+      0x22d3ee,
+      0.08,
+      0.05
+    );
+    robotGroup.add(headingArrow);
+    scene.add(robotGroup);
+
+    // Planned path line
+    const pathGeometry = new THREE.BufferGeometry();
+    const pathLine = new THREE.Line(
+      pathGeometry,
+      new THREE.LineBasicMaterial({ color: 0xfacc15 })
+    );
+    scene.add(pathLine);
+
+    // Goal marker
+    const goalMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.06, 0.10, 24),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide })
+    );
+    goalMesh.rotation.x = -Math.PI / 2;
+    goalMesh.position.y = 0.02;
+    goalMesh.visible = false;
+    scene.add(goalMesh);
+
+    // Color mode: "rgb" | "traversability"
+    let colorMode = "rgb";
+    let lastRawPoints = null;
+    let lastMeta = null;
+
+    function applyPointCloud(count, xyz, rgb, labels) {
+      lastRawPoints = { count, xyz, rgb, labels };
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+
+      for (let i = 0; i < count; i++) {
+        const i3 = i * 3;
+        // SPIDOR (x, y, z) -> Three.js (x, z, -y)
+        positions[i3]     = xyz[i3];
+        positions[i3 + 1] = xyz[i3 + 2];
+        positions[i3 + 2] = -xyz[i3 + 1];
+
+        if (colorMode === "rgb") {
+          colors[i3]     = rgb[i3] / 255.0;
+          colors[i3 + 1] = rgb[i3 + 1] / 255.0;
+          colors[i3 + 2] = rgb[i3 + 2] / 255.0;
+        } else {
+          const lbl = labels[i];
+          if (lbl === 2) {
+            // Obstacle: coral red
+            colors[i3] = 0.96; colors[i3 + 1] = 0.28; colors[i3 + 2] = 0.28;
+          } else if (lbl === 1) {
+            // Ramp: amber
+            colors[i3] = 0.98; colors[i3 + 1] = 0.72; colors[i3 + 2] = 0.15;
+          } else {
+            // Floor: teal
+            colors[i3] = 0.16; colors[i3 + 1] = 0.80; colors[i3 + 2] = 0.68;
+          }
+        }
+      }
+
+      pcGeometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      pcGeometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      pcGeometry.computeBoundingSphere();
+    }
+
+    function applyMeta(meta) {
+      lastMeta = meta;
+      const p = meta.pose || { x: 0, y: 0, z: 0, heading: 0, roll: 0, pitch: 0 };
+      robotGroup.position.set(p.x, p.z, -p.y);
+      robotGroup.rotation.order = "YXZ";
+      robotGroup.rotation.y = THREE.MathUtils.degToRad(p.heading || 0);
+      robotGroup.rotation.z = -THREE.MathUtils.degToRad(p.pitch || 0);
+      robotGroup.rotation.x = THREE.MathUtils.degToRad(p.roll || 0);
+
+      const path = meta.path || [];
+      if (path.length >= 2) {
+        const arr = new Float32Array(path.length * 3);
+        for (let i = 0; i < path.length; i++) {
+          arr[i * 3]     = path[i].x;
+          arr[i * 3 + 1] = 0.04;
+          arr[i * 3 + 2] = -path[i].y;
+        }
+        pathGeometry.setAttribute("position", new THREE.BufferAttribute(arr, 3));
+        pathLine.visible = true;
+      } else {
+        pathLine.visible = false;
+      }
+
+      if (meta.goal) {
+        goalMesh.position.set(meta.goal.x, 0.02, -meta.goal.y);
+        goalMesh.visible = true;
+      } else {
+        goalMesh.visible = false;
+      }
+
+      const st = meta.stats || {};
+      hud.textContent =
+        `pts: ${st.points_count ?? 0} | fps: ${st.fps ?? 0} | ` +
+        `pose: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}) ${p.heading.toFixed(0)}° | ` +
+        `gait: ${st.gait ?? "-"} | color[C]: ${colorMode}`;
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "c" || e.key === "C") {
+        colorMode = colorMode === "rgb" ? "traversability" : "rgb";
+        if (lastRawPoints) {
+          applyPointCloud(lastRawPoints.count, lastRawPoints.xyz, lastRawPoints.rgb, lastRawPoints.labels);
+        }
+        if (lastMeta) applyMeta(lastMeta);
+      } else if (e.key === "r" || e.key === "R") {
+        camera.position.set(-1.6, 1.8, 1.8);
+        controls.target.set(0.5, 0.0, 0.0);
+        controls.update();
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function connectWS() {
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws/map`);
+      ws.binaryType = "arraybuffer";
+
+      ws.onmessage = (event) => {
+        if (typeof event.data === "string") {
+          try {
+            applyMeta(JSON.parse(event.data));
+          } catch (_) {}
+          return;
+        }
+        const buf = event.data;
+        if (buf.byteLength < 4) return;
+        const view = new DataView(buf);
+        const count = view.getUint32(0, true);
+        const xyzOffset = 4;
+        const rgbOffset = xyzOffset + count * 12;
+        const lblOffset = rgbOffset + count * 3;
+        if (buf.byteLength < lblOffset + count) return;
+
+        const xyz = new Float32Array(buf, xyzOffset, count * 3);
+        const rgb = new Uint8Array(buf, rgbOffset, count * 3);
+        const labels = new Uint8Array(buf, lblOffset, count);
+        applyPointCloud(count, xyz, rgb, labels);
+      };
+
+      ws.onclose = () => {
+        hud.textContent = "reconnecting /ws/map...";
+        setTimeout(connectWS, 1000);
+      };
+      ws.onerror = () => ws.close();
+    }
+
+    connectWS();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
