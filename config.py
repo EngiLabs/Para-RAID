@@ -24,6 +24,7 @@ DEPTH_DEVICE = getenvy("DEPTH_DEVICE", "skill issue")
 DEPTH_FP16 = getenvy("DEPTH_FP16", "skill issue").lower() == "true"
 DEPTH_MAX_RANGE_M = float(getenvy("DEPTH_MAX_RANGE_M", "skill issue"))
 DEPTH_MIN_RANGE_M = float(getenvy("DEPTH_MIN_RANGE_M", "skill issue"))
+DEPTH_SCALE = float(getenvy("DEPTH_SCALE", "skill issue"))
 VISION_STRIDE = int(getenvy("VISION_STRIDE", "skill issue"))
 
 # Camera geometry & calibration
