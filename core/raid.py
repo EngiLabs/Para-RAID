@@ -273,8 +273,9 @@ class Raid:
         return await self.send_command("stop", {"immediate": immediate})
 
     async def set_gait(self, gait: str) -> bool:
-        gait_id = GAIT_MAP.get(gait.lower(), 0)
-        return await self.send_command("set_gait", {"gait_id": gait_id})
+        gait_name = gait.lower()
+        gait_id = GAIT_MAP.get(gait_name, 0)
+        return await self.send_command("set_gait", {"gait": gait_name, "gait_id": gait_id})
 
     async def set_pose(self, angles: list[float]) -> bool:
         if len(angles) != 12:
