@@ -9,7 +9,7 @@ def create_cli_completer() -> NestedCompleter:
         "goto_delta": None,
         "stop": None,
         "estop": None,
-        "speed": {"50": None, "100": None, "150": None, "200": None, "255": None},
+        "speed": {"20": None, "40": None, "60": None, "80": None, "100": None, "120": None},
         "gait": {
             "push": None,
             "trot": None,

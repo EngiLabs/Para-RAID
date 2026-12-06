@@ -73,5 +73,5 @@ async def handle_free_text(message: Message) -> None:
                 await message.answer(f"<pre>{step['formatted']}</pre>")
             else:
                 await message.answer(
-                    f"gait: {step.get('gait')} | speed: {step.get('speed')}"
+                    f"gait: {step.get('gait')} | speed: {step.get('speed_mms')} mm/s"
                 )

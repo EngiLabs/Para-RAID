@@ -39,7 +39,7 @@ class CLI:
         connect_host = "127.0.0.1" if host in ("0.0.0.0", "", None) else host
         self.base_url = f"http://{connect_host}:{port}"
         self.client = AsyncClient(base_url=self.base_url, timeout=5.0)
-        self.current_speed = 255
+        self.current_speed_mms: float = global_config.DEFAULT_SPEED_MMS
         self.latest_status: dict[str, Any] = {}
         self.server_online = False
         self._running = False
@@ -61,6 +61,8 @@ class CLI:
                 resp = await self.client.get("/api/status")
                 if resp.status_code == 200:
                     self.latest_status = resp.json()
+                    if "current_speed_mms" in self.latest_status:
+                        self.current_speed_mms = float(self.latest_status["current_speed_mms"])
                     self.server_online = True
                 else:
                     self.server_online = False
@@ -93,7 +95,7 @@ class CLI:
             f' {unit_badge}'
             f' | gait: <style class="bottom-toolbar.info">{gait}</style>'
             f' | position: ({x:.2f}, {y:.2f})'
-            f' | speed: {self.current_speed} '
+            f' | speed: {self.current_speed_mms:g} mm/s '
         )
 
     async def send_command(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -214,8 +216,8 @@ class CLI:
         )
         table.add_row(
             "speed",
-            "speed 200",
-            "set speed for NLU / goto navigation (1-255)",
+            "speed 80",
+            f"set linear speed in mm/s for NLU / goto navigation (1-{int(global_config.MAX_LINEAR_SPEED_MMS)})",
         )
         table.add_row(
             "goto / nav",
@@ -280,6 +282,7 @@ class CLI:
         table.add_row("odom delta", str(telem.get("odom_delta", {})))
         table.add_row("status flags", f"0x{int(telem.get('status_flags', 0)):02X}")
         table.add_row("GAIT", str(self.latest_status.get("current_gait", "-")))
+        table.add_row("speed", f"{self.latest_status.get('current_speed_mms', self.current_speed_mms):g} mm/s")
         table.add_row("nav active", "yes" if self.latest_status.get("nav_active") else "no")
 
         pos = self.latest_status.get("position", {})
@@ -337,7 +340,7 @@ async def run_cli() -> None:
                 continue
 
             try:
-                cmd_data = parse_command(user_input, current_speed=cli.current_speed)
+                cmd_data = parse_command(user_input, current_speed_mms=cli.current_speed_mms)
                 if not cmd_data:
                     continue
 
@@ -350,9 +353,9 @@ async def run_cli() -> None:
                 elif action == "status":
                     cli.print_status_details()
                 elif action == "set_speed":
-                    cli.current_speed = cmd_data["speed"]
+                    cli.current_speed_mms = cmd_data["speed_mms"]
                     res = await cli.send_command(cmd_data)
-                    console.print(f"[green]speed set to {cli.current_speed} (server: {res.get('status')})[/green]")
+                    console.print(f"[green]speed set to {cli.current_speed_mms:g} mm/s (server: {res.get('status')})[/green]")
                 elif action == "text":
                     ack = await cli.send_text(cmd_data["text"], wait_execution=False)
                     status = ack.get("status")

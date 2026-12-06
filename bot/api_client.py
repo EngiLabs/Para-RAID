@@ -46,19 +46,19 @@ class RaidAPIClient:
         direction: str,
         distance_m: float | None = None,
         duration_s: float | None = None,
-        speed: int | None = None,
+        speed_mms: float | None = None,
     ) -> bool:
         res = await self.send_command(
             direction,
             direction=direction,
             distance_m=distance_m,
             duration_s=duration_s,
-            speed=speed,
+            speed_mms=speed_mms,
         )
         return bool(res and res.get("status") == "ok")
 
-    async def set_speed(self, speed: int) -> bool:
-        res = await self.send_command("set_speed", speed=speed)
+    async def set_speed(self, speed_mms: float) -> bool:
+        res = await self.send_command("set_speed", speed_mms=speed_mms)
         return bool(res and res.get("status") == "ok")
 
     async def send_text(self, text: str, execute: bool = True, wait_execution: bool = True, timeout: float = 35.0) -> dict[str, Any] | None:

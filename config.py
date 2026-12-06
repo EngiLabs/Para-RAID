@@ -13,6 +13,7 @@ SERVER_PORT = int(getenvy("SERVER_PORT", "skill issue"))
 _DEFAULT_API_HOST = "127.0.0.1" if SERVER_HOST in ("0.0.0.0", "", None) else SERVER_HOST
 RAID_API_URL = getenvy("RAID_API_URL", f"http://{_DEFAULT_API_HOST}:{SERVER_PORT}")
 
+MAX_LINEAR_SPEED_MMS = float(getenvy("MAX_LINEAR_SPEED_MMS", "skill issue"))
 DEFAULT_SPEED_MPS = float(getenvy("DEFAULT_SPEED_MPS", "skill issue"))
 SECONDS_PER_90_DEG = float(getenvy("SECONDS_PER_90_DEG", "skill issue"))
 TEXT_RPC_TIMEOUT = float(getenvy("TEXT_RPC_TIMEOUT", "skill issue"))

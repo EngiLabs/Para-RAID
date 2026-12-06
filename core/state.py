@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from config import DEFAULT_SPEED_MMS
+
 
 @dataclass
 class Telemetry:
@@ -32,7 +34,7 @@ class Snapshot:
     telemetry: Telemetry = field(default_factory=Telemetry)
     position: Position = field(default_factory=Position)
     current_gait: str = "push"
-    current_speed: int = 255
+    current_speed_mms: float = DEFAULT_SPEED_MMS
     nav_active: bool = False
     map_points: list[dict[str, Any]] = field(default_factory=list)
     saved_points: dict[str, Position] = field(default_factory=dict)
@@ -206,7 +208,7 @@ class Snapshot:
                 "heading": self.position.heading,
             },
             "current_gait": self.current_gait,
-            "current_speed": self.current_speed,
+            "current_speed_mms": self.current_speed_mms,
             "nav_active": self.nav_active,
             "has_frame": self.last_frame is not None
         }
@@ -216,7 +218,7 @@ class Snapshot:
         telem_state = f"{age_s:.1f}s ago" if age_s is not None else "no data yet"
         return (
             f"unit WS: {'connected' if self.connected else 'disconnected'}\n"
-            f"gait: {self.current_gait} | speed: {self.current_speed}\n"
+            f"gait: {self.current_gait} | speed: {self.current_speed_mms:g} mm/s\n"
             f"telemetry stream: {telem_state}\n"
             f"camera cache: {'yeah' if self.last_frame is not None else 'nope'}"
         )

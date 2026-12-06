@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException
+from config import MAX_LINEAR_SPEED_MMS
 from core import raid, state_snapshot
 from typing import Any
 
@@ -9,7 +10,7 @@ class CommandRequest(BaseModel):
     direction: str | None = None
     distance_m: float | None = None
     duration_s: float | None = None
-    speed: int | None = None
+    speed_mms: float | None = None
     gait: str | None = None
     state: int | bool | None = None
     angles: list[float] | None = None
@@ -66,7 +67,7 @@ async def post_command(cmd: CommandRequest) -> dict[str, Any]:
             dx_mm=cmd.dx_mm or 0.0,
             dz_mm=cmd.dz_mm or 0.0,
             dpsi_mrad=cmd.dpsi_mrad or 0.0,
-            max_v_mms=cmd.max_v_mms or 80.0,
+            max_v_mms=cmd.max_v_mms,
         )
         return {"status": "ok" if ok else "error", "action": "goto_delta"}
 
@@ -101,16 +102,19 @@ async def post_command(cmd: CommandRequest) -> dict[str, Any]:
             direction=direction,
             distance_m=cmd.distance_m,
             duration_s=cmd.duration_s,
-            speed=cmd.speed,
+            speed_mms=cmd.speed_mms,
         )
         return res
 
     elif action in ("speed", "set_speed"):
-        if cmd.speed is None:
-            raise HTTPException(status_code=400, detail="speed (1..255) is required for set_speed")
-        speed_val = max(1, min(255, int(cmd.speed)))
+        if cmd.speed_mms is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"speed_mms (1..{int(MAX_LINEAR_SPEED_MMS)} mm/s) is required for set_speed",
+            )
+        speed_val = round(max(1.0, min(MAX_LINEAR_SPEED_MMS, float(cmd.speed_mms))), 1)
         ok = await raid.set_speed(speed_val)
-        return {"status": "ok" if ok else "error", "action": "set_speed", "speed": speed_val}
+        return {"status": "ok" if ok else "error", "action": "set_speed", "speed_mms": speed_val}
 
     elif action in ("stop", "estop"):
         ok = await raid.stop(immediate=(action == "estop" or bool(cmd.immediate)))

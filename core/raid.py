@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import WebSocket
 
-from config import DEFAULT_SPEED_MPS, DIRECTION_ID_MAP, GAIT_MAP, SECONDS_PER_90_DEG, TEXT_RPC_TIMEOUT
+from config import DIRECTION_ID_MAP, GAIT_MAP, MAX_LINEAR_SPEED_MMS, SECONDS_PER_90_DEG, TEXT_RPC_TIMEOUT
 from core.state import state_snapshot
 from vision.navigator import Navigator
 
@@ -150,11 +150,14 @@ class Raid:
                 if isinstance(step.get("telemetry"), dict):
                     await state_snapshot.update_telemetry(step["telemetry"])
                 step["formatted"] = state_snapshot.format_telemetry()
+            elif act == "set_speed":
+                if "speed_mms" in step:
+                    state_snapshot.current_speed_mms = float(step["speed_mms"])
             elif act == "status":
                 if "gait" in step:
                     state_snapshot.current_gait = str(step["gait"])
-                if "speed" in step:
-                    state_snapshot.current_speed = int(step["speed"])
+                if "speed_mms" in step:
+                    state_snapshot.current_speed_mms = float(step["speed_mms"])
                 step["formatted"] = state_snapshot.format_server_status()
 
         ack_fut = self._pending_text_ack.get(req_id)
@@ -165,27 +168,41 @@ class Raid:
         if done_fut and not done_fut.done():
             done_fut.set_result(message)
 
-    async def set_speed(self, speed: int) -> bool:
-        clamped = max(1, min(255, int(speed)))
-        state_snapshot.current_speed = clamped
-        return await self.send_command("set_speed", {"speed": clamped})
+    async def set_speed(self, speed_mms: float) -> bool:
+        clamped = round(max(1.0, min(MAX_LINEAR_SPEED_MMS, float(speed_mms))), 1)
+        state_snapshot.current_speed_mms = clamped
+        return await self.send_command("set_speed", {"speed_mms": clamped})
 
-    async def move(self, direction: str, speed: int | None = None) -> bool:
+    async def move(self, direction: str, speed_mms: float | None = None) -> bool:
         direction_id = DIRECTION_ID_MAP.get(direction.lower(), 1)
-        eff_speed = state_snapshot.current_speed if speed is None else max(1, min(255, int(speed)))
+        eff_speed_mms = (
+            state_snapshot.current_speed_mms
+            if speed_mms is None
+            else round(max(1.0, min(MAX_LINEAR_SPEED_MMS, float(speed_mms))), 1)
+        )
         payload: dict[str, Any] = {
             "direction": direction_id,
-            "speed": eff_speed,
+            "speed_mms": eff_speed_mms,
         }
         return await self.send_command("move", payload)
 
-    async def move_timed(self, direction: str, distance_m: float | None = None, duration_s: float | None = None, speed: int | None = None) -> dict[str, Any]:
-        eff_speed = state_snapshot.current_speed if speed is None else max(1, min(255, int(speed)))
+    async def move_timed(
+        self,
+        direction: str,
+        distance_m: float | None = None,
+        duration_s: float | None = None,
+        speed_mms: float | None = None,
+    ) -> dict[str, Any]:
+        eff_speed_mms = (
+            state_snapshot.current_speed_mms
+            if speed_mms is None
+            else round(max(1.0, min(MAX_LINEAR_SPEED_MMS, float(speed_mms))), 1)
+        )
         direction_id = DIRECTION_ID_MAP.get(direction.lower(), 1)
 
         payload: dict[str, Any] = {
             "direction": direction_id,
-            "speed": eff_speed,
+            "speed_mms": eff_speed_mms,
         }
         calc_duration: float | None = None
         if duration_s is not None and duration_s > 0:
@@ -193,8 +210,7 @@ class Raid:
             calc_duration = float(duration_s)
         elif distance_m is not None and distance_m > 0:
             payload["distance_m"] = float(distance_m)
-            speed_ratio = max(1, min(255, eff_speed)) / 255.0
-            calc_duration = float(distance_m) / (DEFAULT_SPEED_MPS * speed_ratio)
+            calc_duration = float(distance_m) / max(eff_speed_mms / 1000.0, 1e-3)
 
         success = await self.send_command("move", payload)
         if not success:
@@ -204,7 +220,7 @@ class Raid:
             return {
                 "status": "ok",
                 "direction": direction,
-                "speed": eff_speed,
+                "speed_mms": eff_speed_mms,
                 "duration_s": round(calc_duration, 2),
                 "distance_m": distance_m,
                 "timed": True,
@@ -213,7 +229,7 @@ class Raid:
         return {
             "status": "ok",
             "direction": direction,
-            "speed": eff_speed,
+            "speed_mms": eff_speed_mms,
             "timed": False,
         }
 
@@ -238,12 +254,13 @@ class Raid:
             "timed": bool(duration_s and duration_s > 0),
         }
 
-    async def goto_delta(self, dx_mm: float, dz_mm: float, dpsi_mrad: float = 0.0, max_v_mms: float = 80.0) -> bool:
+    async def goto_delta(self, dx_mm: float, dz_mm: float, dpsi_mrad: float = 0.0, max_v_mms: float | None = None) -> bool:
+        eff_max_v = state_snapshot.current_speed_mms if max_v_mms is None else float(max_v_mms)
         return await self.send_command("goto_delta", {
             "dx_mm": float(dx_mm),
             "dz_mm": float(dz_mm),
             "dpsi_mrad": float(dpsi_mrad),
-            "max_v_mms": float(max_v_mms),
+            "max_v_mms": eff_max_v,
         })
 
     async def set_body_pose(self, dx: float = 0.0, dy: float = 0.0, dz: float = 0.0, roll: float = 0.0, pitch: float = 0.0, yaw: float = 0.0) -> bool:

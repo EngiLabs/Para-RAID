@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from config import DEFAULT_SPEED_MMS, MAX_LINEAR_SPEED_MMS
+
 
 def parse_duration(token: str) -> float:
     token = token.strip().lower()
@@ -20,7 +22,7 @@ def parse_duration(token: str) -> float:
     raise ValueError(f"invalid duration format: '{token}' (expected e.g. 2, 2s, 500ms)")
 
 
-def parse_command(raw_input: str, current_speed: int = 255) -> dict[str, Any] | None:
+def parse_command(raw_input: str, current_speed_mms: float = DEFAULT_SPEED_MMS) -> dict[str, Any] | None:
     raw = raw_input.strip()
     if not raw:
         return None
@@ -65,8 +67,9 @@ def parse_command(raw_input: str, current_speed: int = 255) -> dict[str, Any] | 
 
     if cmd in ("speed", "set_speed"):
         if not args:
-            raise ValueError("usage: speed <1..255>")
-        return {"action": "set_speed", "speed": max(1, min(255, int(args[0])))}
+            raise ValueError(f"usage: speed <1..{int(MAX_LINEAR_SPEED_MMS)}> (mm/s)")
+        val = round(max(1.0, min(MAX_LINEAR_SPEED_MMS, float(args[0]))), 1)
+        return {"action": "set_speed", "speed_mms": val}
 
     if cmd in ("gait", "set_gait"):
         if not args:
