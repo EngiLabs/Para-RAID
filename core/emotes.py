@@ -2,14 +2,31 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# 12 servo angles in degrees: RF, LF, RB, LB x (phi, alpha, beta)
-# Neutral stance for HOME_R = 75 mm, HOME_Y = -70 mm
+# neutral stance for HOME_R = 75 mm, HOME_Y = -70 mm
 NEUTRAL_POSE: list[float] = [
     0.0, -2.37, 104.18,   # RF
     0.0, -2.37, 104.18,   # LF
     0.0, -2.37, 104.18,   # RB
     0.0, -2.37, 104.18,   # LB
 ]
+
+# RF non-supporting while LF, RB, LB stay planted
+TRIPOD_RF_POSE: list[float] = [
+    0.0, -0.73, 80.13,    # RF
+    22.53, -1.12, 100.24, # LF
+    22.53, -1.12, 100.24, # RB
+    0.0, -16.09, 117.62,  # LB
+]
+
+POSE_PRESETS: dict[str, list[float]] = {
+    "neutral":      list(NEUTRAL_POSE),
+    "home":         list(NEUTRAL_POSE),
+    "crouch":       [0.0,  14.66, 119.33,    0.0,  14.66, 119.33,    0.0,  14.66, 119.33,    0.0,  14.66, 119.33],
+    "tall":         [0.0, -18.29,  85.32,    0.0, -18.29,  85.32,    0.0, -18.29,  85.32,    0.0, -18.29,  85.32],
+    "tilt_forward": [0.0,  10.21, 115.86,    0.0,  10.21, 115.86,    0.0, -14.32,  90.44,    0.0, -14.32,  90.44],
+    "tilt_back":    [0.0, -14.32,  90.44,    0.0, -14.32,  90.44,    0.0,  10.21, 115.86,    0.0,  10.21, 115.86],
+    "tripod_rf":    list(TRIPOD_RF_POSE),
+}
 
 
 @dataclass(frozen=True)
@@ -34,12 +51,17 @@ EMOTE_ALIASES: dict[str, str] = {
     "танец": "fortnite",
     "танец из фортнайта": "fortnite",
     "dance": "fortnite",
+    "star": "star",
+    "звезда": "star",
+    "звёздочка": "star",
+    "пятиконечная звезда": "star",
 }
 
 EMOTE_LABELS: dict[str, str] = {
     "greeting": "Приветствие",
     "wave": "Волна рукой",
     "fortnite": "Танец из Фортнайта",
+    "star": "Звезда",
 }
 
 EMOTES: dict[str, list[EmoteFrame]] = {
@@ -90,6 +112,27 @@ EMOTES: dict[str, list[EmoteFrame]] = {
         EmoteFrame([8.65, -0.11, 114.5, -6.65, 26.0, 118.0, -8.65, -0.11, 114.5, 6.65, 26.0, 118.0], 0.42, (0, 1, 2, 3)),
         EmoteFrame([20.82, -10.68, 88.86, -21.11, -12.49, 94.73, 29.21, -10.01, 83.97, -33.38, -12.83, 95.48], 0.42, (0, 1, 2, 3)),
         EmoteFrame(NEUTRAL_POSE, 0.40, (0, 1, 2, 3)),
+    ],
+    "star": [
+        # Enter tripod_rf pose (CoM inside LF-RB-LB triangle, +31.0 mm margin)
+        EmoteFrame(TRIPOD_RF_POSE, 0.32, (0, 1, 2, 3)),
+        # Lift RF slightly above vertex 0, then touch floor (y_leg = -69.5 mm)
+        EmoteFrame([0.0, 8.89, 78.98, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.24, (1, 2, 3)),
+        EmoteFrame([0.0, -2.8, 67.95, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.18, (1, 2, 3)),
+        # Trace 5-pointed star on floor (LF, RB, LB completely stationary)
+        EmoteFrame([-4.62, 0.41, 90.58, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        EmoteFrame([-12.15, -2.59, 106.02, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        EmoteFrame([3.16, -0.11, 97.59, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        EmoteFrame([13.88, 0.03, 83.43, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        EmoteFrame([0.0, 0.26, 86.14, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        EmoteFrame([-13.88, 0.03, 83.43, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        EmoteFrame([-3.16, -0.11, 97.59, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        EmoteFrame([12.15, -2.59, 106.02, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        EmoteFrame([4.62, 0.41, 90.58, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        EmoteFrame([0.0, -2.8, 67.95, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.20, (1, 2, 3)),
+        # Lift RF slightly and plant back in tripod_rf (stay in tripod_rf, do not return to neutral)
+        EmoteFrame([0.0, 8.89, 78.98, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.18, (1, 2, 3)),
+        EmoteFrame(TRIPOD_RF_POSE, 0.24, (0, 1, 2, 3)),
     ],
 }
 
