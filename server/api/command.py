@@ -33,6 +33,7 @@ class CommandRequest(BaseModel):
     mode: int | None = None
     vectors: list[list[float]] | None = None
     immediate: bool | None = None
+    emote: str | None = None
 
 
 router = APIRouter()
@@ -149,6 +150,15 @@ async def post_command(cmd: CommandRequest) -> dict[str, Any]:
             )
         ok = await raid.set_pose(cmd.angles)
         return {"status": "ok" if ok else "error", "action": "set_pose", "angles": cmd.angles}
+
+    elif action == "emote":
+        if not cmd.emote:
+            raise HTTPException(status_code=400, detail="emote name is required")
+        try:
+            ok = await raid.play_emote(cmd.emote)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"status": "ok" if ok else "error", "action": "emote", "emote": cmd.emote}
 
     elif action in ("led", "set_led"):
         val = 1 if cmd.state else 0

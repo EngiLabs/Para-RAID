@@ -15,14 +15,28 @@ INLINE_MOVEMENT = InlineKeyboardMarkup(inline_keyboard=[
 ])
 
 
-INLINE_MAIN = InlineKeyboardMarkup(inline_keyboard=[
+INLINE_EMOTES = InlineKeyboardMarkup(inline_keyboard=[
     [
-        InlineKeyboardButton(text="🎮 Control", callback_data="show_control"),
-        InlineKeyboardButton(text="🖥️ Status", callback_data="req_status"),
+        InlineKeyboardButton(text="hiii",       callback_data="emote_greeting"),
+        InlineKeyboardButton(text="eugen.wave", callback_data="emote_wave"),
     ],
     [
+        InlineKeyboardButton(text="fortnite",   callback_data="emote_fortnite"),
+    ],
+])
+
+
+INLINE_MAIN = InlineKeyboardMarkup(inline_keyboard=[
+    [
+        InlineKeyboardButton(text="🎮 Control",   callback_data="show_control"),
+        InlineKeyboardButton(text="🎭 Emotes",    callback_data="show_emotes"),
+    ],
+    [
+        InlineKeyboardButton(text="🖥️ Status",    callback_data="req_status"),
         InlineKeyboardButton(text="📊 Telemetry", callback_data="req_telemetry"),
-        InlineKeyboardButton(text="📷 Photo", callback_data="req_photo"),
+    ],
+    [
+        InlineKeyboardButton(text="📷 Photo",     callback_data="req_photo"),
     ]
 ])
 
