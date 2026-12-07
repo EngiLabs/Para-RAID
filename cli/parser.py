@@ -116,6 +116,11 @@ def parse_command(raw_input: str, current_speed_mms: float = DEFAULT_SPEED_MMS) 
             raise ValueError("usage: pose <12 angles in deg: RF, LF, RB, LB × (phi, alpha, beta)>")
         return {"action": "set_pose", "angles": [float(a) for a in args]}
 
+    if cmd in ("emote", "эмоут"):
+        if not args:
+            raise ValueError("usage: emote <hi|wave|fortnite>")
+        return {"action": "emote", "emote": " ".join(args)}
+
     if cmd == "home":
         return {"action": "home"}
 
