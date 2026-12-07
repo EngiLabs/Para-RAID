@@ -112,13 +112,20 @@ def parse_command(raw_input: str, current_speed_mms: float = DEFAULT_SPEED_MMS) 
         }
 
     if cmd in ("pose", "set_pose"):
+        if len(args) == 1:
+            from core.emotes import POSE_PRESETS
+
+            preset_key = args[0].lower()
+            if preset_key in POSE_PRESETS:
+                return {"action": "set_pose", "angles": list(POSE_PRESETS[preset_key])}
+            raise ValueError(f"unknown pose preset '{args[0]}'; available: {', '.join(POSE_PRESETS)}")
         if len(args) != 12:
-            raise ValueError("usage: pose <12 angles in deg: RF, LF, RB, LB × (phi, alpha, beta)>")
+            raise ValueError("usage: pose <preset|12 angles in deg: RF, LF, RB, LB × (phi, alpha, beta)>")
         return {"action": "set_pose", "angles": [float(a) for a in args]}
 
     if cmd in ("emote", "эмоут"):
         if not args:
-            raise ValueError("usage: emote <hi|wave|fortnite>")
+            raise ValueError("usage: emote <hi|wave|fortnite|star>")
         return {"action": "emote", "emote": " ".join(args)}
 
     if cmd == "home":
