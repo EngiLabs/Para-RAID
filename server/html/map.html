@@ -225,10 +225,11 @@
       }
 
       const st = meta.stats || {};
+      const camWarn = st.camera_stalled ? " | [CAMERA STALLED - FROZEN]" : "";
       hud.textContent =
         `pts: ${st.points_count ?? 0} | fps: ${st.fps ?? 0} | ` +
         `pose: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}) ${p.heading.toFixed(0)}° | ` +
-        `gait: ${st.gait ?? "-"} | color[C]: ${colorMode} | WASD/QE + mouse | R: reset`;
+        `gait: ${st.gait ?? "-"} | color[C]: ${colorMode}${camWarn} | WASD/QE + mouse | R: reset`;
     }
 
     window.addEventListener("keydown", (e) => {

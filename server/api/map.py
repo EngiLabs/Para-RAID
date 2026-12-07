@@ -36,6 +36,8 @@ def _build_map_meta() -> dict[str, Any]:
             "gait": state_snapshot.current_gait,
             "nav_active": state_snapshot.nav_active,
             "model_ready": webrtc_handler.pipeline.model_ready,
+            "camera_stalled": state_snapshot.camera_stalled,
+            "odometry_frozen": state_snapshot.odometry_frozen,
         },
     }
 

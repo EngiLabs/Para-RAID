@@ -73,14 +73,16 @@ class WebRTCHandler:
                 frame = await track.recv()
                 frame_ts = time.monotonic()
                 img = frame.to_ndarray(format="bgr24")
-                await self.pipeline.process_frame(img, ts=frame_ts)
-                ok, buffer = cv2.imencode(".jpg", img)
-                if ok:
-                    await state_snapshot.store_frame(buffer.tobytes())
+                valid = await self.pipeline.process_frame(img, ts=frame_ts)
+                if valid:
+                    ok, buffer = cv2.imencode(".jpg", img)
+                    if ok:
+                        await state_snapshot.store_frame(buffer.tobytes())
         except asyncio.CancelledError:
             pass
         except Exception as e:
             logger.info("video stream reading stopped: %s", e)
+            await self.pipeline.trigger_stall(reason="WebRTC track stopped")
 
     async def add_ice_candidate(self, candidate: dict) -> None:
         if not self._pc or not candidate:
@@ -88,6 +90,9 @@ class WebRTCHandler:
         logger.debug("adding ICE candidate: %s", candidate)
 
     async def close(self) -> None:
+        was_streaming = self._consume_task is not None or (
+            self._pc is not None and self._pc.connectionState in ("connecting", "connected")
+        )
         task = self._consume_task
         self._consume_task = None
         if task and not task.done():
@@ -101,6 +106,9 @@ class WebRTCHandler:
         self._pc = None
         if pc:
             await pc.close()
+
+        if was_streaming:
+            await self.pipeline.trigger_stall(reason="WebRTC connection closed")
 
 
 webrtc_handler = WebRTCHandler()

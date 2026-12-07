@@ -47,6 +47,10 @@ class HybridOdometry:
         self._fused_heading = _wrap_deg(float(heading_deg))
         self._stall_frames = 0
 
+    def reanchor(self, x: float, y: float, heading_deg: float, z: float = 0.0) -> None:
+        """Re-anchor VO frame history to the current frozen pose after camera recovery."""
+        self.reset(x=x, y=y, heading_deg=heading_deg, z=z)
+
     def step(
         self,
         bgr_frame: np.ndarray,
@@ -57,7 +61,8 @@ class HybridOdometry:
         imu_active: bool = False,
         imu_roll_deg: float = 0.0,
         imu_pitch_deg: float = 0.0,
-        imu_yaw_deg: float = 0.0
+        imu_yaw_deg: float = 0.0,
+        robot_idle: bool = False,
     ) -> OdometryEstimate:
         gray = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2GRAY) if bgr_frame.ndim == 3 else bgr_frame
 
@@ -90,6 +95,23 @@ class HybridOdometry:
         odom_step_dist = math.hypot(odom_fwd, odom_left)
         odom_moving = odom_step_dist > 0.002 or abs(dyaw_odom) > 0.2
 
+        # When MCU telemetry explicitly reports robot is IDLE and odom_delta == 0, clamp drift to zero
+        if robot_idle and not odom_moving:
+            self._stall_frames = 0
+            self._prev_gray = gray
+            self._prev_depth = depth_m
+            self._prev_odom = (odom_x, odom_y, odom_heading_deg)
+            return OdometryEstimate(
+                x=self._fused_x,
+                y=self._fused_y,
+                z=self._fused_z,
+                heading_deg=self._fused_heading,
+                roll_deg=imu_roll_deg if imu_active else 0.0,
+                pitch_deg=imu_pitch_deg if imu_active else 0.0,
+                slip_warning=False,
+                vis_inliers=0,
+            )
+
         # visual odometry delta in body frame
         h, w = depth_m.shape[:2]
         intr = self._camera.intrinsics_for(w, h)
@@ -118,7 +140,7 @@ class HybridOdometry:
                     dyaw = (1.0 - w_vis) * dyaw_odom + w_vis * vis_dyaw_deg
                     self._stall_frames = max(0, self._stall_frames - 1)
                 else:
-                    if median_px >= 2.8 and inliers >= 20:
+                    if median_px >= 3.5 and inliers >= 25:
                         fwd, left, dyaw = vis_fwd, vis_left, vis_dyaw_deg
                     else:
                         fwd, left, dyaw = 0.0, 0.0, 0.0

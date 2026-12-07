@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import cv2
@@ -16,6 +17,13 @@ from vision.slam import MapUpdateStats, PointCloudMap
 from vision.traversability import TraversabilityGrid
 
 logger = logging.getLogger(__name__)
+
+
+def is_frame_black(frame: np.ndarray | None) -> bool:
+    if frame is None or frame.size == 0:
+        return True
+    sample = frame[::8, ::8]
+    return float(sample.mean()) < 5.0 and float(sample.std()) < 2.5
 
 
 class VisionPipeline:
@@ -55,12 +63,17 @@ class VisionPipeline:
 
         self._queue: asyncio.Queue[tuple[np.ndarray, float]] = asyncio.Queue(maxsize=1)
         self._worker_task: asyncio.Task[None] | None = None
+        self._watchdog_task: asyncio.Task[None] | None = None
         self._map_lock = asyncio.Lock()
         self._map_cond = asyncio.Condition()
         self._fps_ema: float = 0.0
         self._last_frame_done_ts: float | None = None
         self._prev_gray_smooth: np.ndarray | None = None
         self._prev_depth_smooth: np.ndarray | None = None
+        self._stream_active: bool = False
+        self._last_valid_frame_ts: float | None = None
+        self._black_streak: int = 0
+        self._stall_callbacks: list[Callable[[bool], Awaitable[None]]] = []
 
     @property
     def model_ready(self) -> bool:
@@ -105,20 +118,72 @@ class VisionPipeline:
         self._model_ready = True
         logger.info("Depth Anything V2 loaded and warmed up on %s", self._device)
 
-    async def start(self) -> None:
-        if self._worker_task and not self._worker_task.done():
+    def register_stall_callback(self, cb: Callable[[bool], Awaitable[None]]) -> None:
+        if cb not in self._stall_callbacks:
+            self._stall_callbacks.append(cb)
+
+    async def _set_camera_stalled(self, stalled: bool, reason: str = "") -> None:
+        changed = await state_snapshot.set_camera_stalled(stalled)
+        if not changed:
             return
-        self._worker_task = asyncio.create_task(self._inference_loop())
+        if stalled:
+            state_snapshot.vision_fps = 0.0
+            self._fps_ema = 0.0
+            logger.warning("Camera stall detected (%s): stopping robot and freezing odometry", reason or "no valid video")
+        else:
+            logger.info("Camera stream recovered (%s): unfreezing odometry", reason or "valid frames resumed")
+        for cb in list(self._stall_callbacks):
+            try:
+                await cb(stalled)
+            except Exception:
+                logger.exception("Error in camera stall callback")
+        async with self._map_cond:
+            self._map_cond.notify_all()
+
+    async def trigger_stall(self, reason: str = "stream interrupted") -> None:
+        await self._set_camera_stalled(True, reason=reason)
+
+    async def reset_stream_state(self) -> None:
+        self._stream_active = False
+        self._last_valid_frame_ts = None
+        self._black_streak = 0
+        await self._set_camera_stalled(False, reason="stream reset")
+
+    async def _recover_from_stall(self) -> None:
+        async with self._map_lock:
+            pos = state_snapshot.position
+            self.odometry.reanchor(pos.x, pos.y, pos.heading, pos.z)
+            self._prev_gray_smooth = None
+            self._prev_depth_smooth = None
+            self._last_frame_done_ts = None
+        await self._set_camera_stalled(False, reason="valid frame received")
+
+    async def start(self) -> None:
+        if not self._worker_task or self._worker_task.done():
+            self._worker_task = asyncio.create_task(self._inference_loop())
+        if not self._watchdog_task or self._watchdog_task.done():
+            self._watchdog_task = asyncio.create_task(self._watchdog_loop())
 
     async def stop(self) -> None:
-        task = self._worker_task
+        for task in (self._worker_task, self._watchdog_task):
+            if task and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         self._worker_task = None
-        if task and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+        self._watchdog_task = None
+
+    async def _watchdog_loop(self) -> None:
+        while True:
+            await asyncio.sleep(0.2)
+            if not self._stream_active or self._last_valid_frame_ts is None:
+                continue
+            if not state_snapshot.camera_stalled:
+                age_s = time.monotonic() - self._last_valid_frame_ts
+                if age_s > float(config.CAMERA_STALL_TIMEOUT_S):
+                    await self._set_camera_stalled(True, reason=f"video timeout {age_s:.1f}s")
 
     async def reset_map(self) -> None:
         async with self._map_lock:
@@ -127,18 +192,34 @@ class VisionPipeline:
             self.odometry.reset(0.0, 0.0, 0.0, 0.0)
             self._prev_gray_smooth = None
             self._prev_depth_smooth = None
+            self._black_streak = 0
             state_snapshot.map_point_count = 0
         async with self._map_cond:
             self._map_cond.notify_all()
 
-    async def process_frame(self, frame: np.ndarray, ts: float | None = None) -> None:
+    async def process_frame(self, frame: np.ndarray, ts: float | None = None) -> bool:
+        """Accept a BGR frame if valid; black frames trigger stall detection and are dropped."""
         frame_ts = time.monotonic() if ts is None else float(ts)
+        self._stream_active = True
+
+        if is_frame_black(frame):
+            self._black_streak += 1
+            if self._black_streak >= 2:
+                await self._set_camera_stalled(True, reason="black frames")
+            return False
+
+        self._black_streak = 0
+        self._last_valid_frame_ts = time.monotonic()
+        if state_snapshot.camera_stalled:
+            await self._recover_from_stall()
+
         if self._queue.full():
             try:
                 self._queue.get_nowait()
             except asyncio.QueueEmpty:
                 pass
         await self._queue.put((frame, frame_ts))
+        return True
 
     async def _inference_loop(self) -> None:
         while True:
@@ -217,7 +298,8 @@ class VisionPipeline:
     ) -> MapUpdateStats:
         """run VO + 3D unprojection + PointCloudMap + TraversabilityGrid for a depth map"""
         ts = time.monotonic() if frame_ts is None else float(frame_ts)
-        pose_sample = state_snapshot.get_pose_at(ts)
+        pose_sample = state_snapshot.get_raw_odom_at(ts)
+        robot_idle = state_snapshot.is_robot_idle()
 
         def _sync_geometry() -> tuple[Any, MapUpdateStats]:
             smooth_depth = self._smooth_depth_temporal(bgr_frame, depth_m)
@@ -231,6 +313,7 @@ class VisionPipeline:
                 imu_roll_deg=pose_sample.roll,
                 imu_pitch_deg=pose_sample.pitch,
                 imu_yaw_deg=state_snapshot.telemetry.imu_yaw,
+                robot_idle=robot_idle,
             )
 
             pts_body, colors_rgb = self.camera.depth_to_body_points(

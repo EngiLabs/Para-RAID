@@ -36,6 +36,7 @@ async def map_websocket_endpoint(ws: WebSocket) -> None:
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     raid.bind(ws)
+    await webrtc_handler.pipeline.reset_stream_state()
     reset_video_cooldown()
     await state_snapshot.set_connected(True)
     logger.info("unit connected via WS")

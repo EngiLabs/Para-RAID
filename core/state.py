@@ -55,6 +55,8 @@ class Snapshot:
     nav_active: bool = False
     imu_active: bool = False
     slip_warning: bool = False
+    camera_stalled: bool = False
+    odometry_frozen: bool = False
     vision_fps: float = 0.0
     map_point_count: int = 0
     active_path: list[dict[str, Any]] = field(default_factory=list)
@@ -71,6 +73,8 @@ class Snapshot:
     _frame_seq: int = field(default=0, repr=False)
     _frame_cond: asyncio.Condition = field(default_factory=asyncio.Condition, repr=False)
     _pose_history: deque[PoseSample] = field(default_factory=lambda: deque(maxlen=256), repr=False)
+    _raw_odom_pos: Position = field(default_factory=Position, repr=False)
+    _raw_odom_history: deque[PoseSample] = field(default_factory=lambda: deque(maxlen=256), repr=False)
 
     @property
     def telemetry_seq(self) -> int:
@@ -98,7 +102,10 @@ class Snapshot:
             if accel_norm > 1e-3 or gyro_norm > 1e-3:
                 self.imu_active = True
 
-            roll, pitch, yaw = self._estimate_orientation(accel, gyro, dt)
+            if not self.odometry_frozen:
+                roll, pitch, yaw = self._estimate_orientation(accel, gyro, dt)
+            else:
+                roll, pitch, yaw = self.telemetry.imu_roll, self.telemetry.imu_pitch, self.telemetry.imu_yaw
             roll = float(data.get("imu_roll", roll))
             pitch = float(data.get("imu_pitch", pitch))
             yaw = float(data.get("imu_yaw", yaw))
@@ -109,8 +116,19 @@ class Snapshot:
             dpsi_mrad = int(odom.get("dpsi_mrad", 0))
             status_flags = int(data.get("status_flags", self.telemetry.status_flags))
 
-            if dx_mm != 0 or dz_mm != 0 or dpsi_mrad != 0:
+            if not self.odometry_frozen and (dx_mm != 0 or dz_mm != 0 or dpsi_mrad != 0):
                 dpsi_rad = dpsi_mrad * 0.001
+                mid_raw = math.radians(self._raw_odom_pos.heading) + 0.5 * dpsi_rad
+                raw_dx_w = (dz_mm * math.cos(mid_raw) + dx_mm * math.sin(mid_raw)) * 0.001
+                raw_dy_w = (dz_mm * math.sin(mid_raw) - dx_mm * math.cos(mid_raw)) * 0.001
+                raw_heading = ((self._raw_odom_pos.heading + math.degrees(dpsi_rad) + 180.0) % 360.0) - 180.0
+                self._raw_odom_pos = Position(
+                    x=round(self._raw_odom_pos.x + raw_dx_w, 4),
+                    y=round(self._raw_odom_pos.y + raw_dy_w, 4),
+                    heading=round(raw_heading, 2),
+                    z=self._raw_odom_pos.z,
+                )
+
                 mid_rad = math.radians(self.position.heading) + 0.5 * dpsi_rad
                 dx_world_m = (dz_mm * math.cos(mid_rad) + dx_mm * math.sin(mid_rad)) * 0.001
                 dy_world_m = (dz_mm * math.sin(mid_rad) - dx_mm * math.cos(mid_rad)) * 0.001
@@ -131,7 +149,9 @@ class Snapshot:
                 odom_delta={"dx_mm": dx_mm, "dz_mm": dz_mm, "dpsi_mrad": dpsi_mrad},
                 status_flags=status_flags,
             )
-            self._record_pose_sample_unlocked(now)
+            if not self.odometry_frozen:
+                self._record_pose_sample_unlocked(now)
+                self._record_raw_odom_sample_unlocked(now)
         async with self._telemetry_cond:
             self._telemetry_cond.notify_all()
 
@@ -187,23 +207,36 @@ class Snapshot:
             )
         )
 
-    def get_pose_at(self, ts: float) -> PoseSample:
-        if not self._pose_history:
-            return PoseSample(
-                ts=ts,
-                x=self.position.x,
-                y=self.position.y,
-                z=self.position.z,
-                heading=self.position.heading,
+    def _record_raw_odom_sample_unlocked(self, ts: float | None = None) -> None:
+        self._raw_odom_history.append(
+            PoseSample(
+                ts=time.monotonic() if ts is None else ts,
+                x=self._raw_odom_pos.x,
+                y=self._raw_odom_pos.y,
+                z=self._raw_odom_pos.z,
+                heading=self._raw_odom_pos.heading,
                 roll=self.telemetry.imu_roll if self.imu_active else 0.0,
                 pitch=self.telemetry.imu_pitch if self.imu_active else 0.0,
             )
-        if ts <= self._pose_history[0].ts:
-            return self._pose_history[0]
-        if ts >= self._pose_history[-1].ts:
-            return self._pose_history[-1]
-        prev = self._pose_history[0]
-        for cur in self._pose_history:
+        )
+
+    def _interp_history(self, history: deque[PoseSample], fallback: Position, ts: float) -> PoseSample:
+        if not history:
+            return PoseSample(
+                ts=ts,
+                x=fallback.x,
+                y=fallback.y,
+                z=fallback.z,
+                heading=fallback.heading,
+                roll=self.telemetry.imu_roll if self.imu_active else 0.0,
+                pitch=self.telemetry.imu_pitch if self.imu_active else 0.0,
+            )
+        if ts <= history[0].ts:
+            return history[0]
+        if ts >= history[-1].ts:
+            return history[-1]
+        prev = history[0]
+        for cur in history:
             if cur.ts >= ts:
                 span = cur.ts - prev.ts
                 if span <= 1e-6:
@@ -219,20 +252,41 @@ class Snapshot:
                     pitch=prev.pitch + (cur.pitch - prev.pitch) * t,
                 )
             prev = cur
-        return self._pose_history[-1]
+        return history[-1]
+
+    def get_pose_at(self, ts: float) -> PoseSample:
+        return self._interp_history(self._pose_history, self.position, ts)
+
+    def get_raw_odom_at(self, ts: float) -> PoseSample:
+        return self._interp_history(self._raw_odom_history, self._raw_odom_pos, ts)
+
+    def is_robot_idle(self) -> bool:
+        """True when robot telemetry is fresh and MCU explicitly reports IDLE + zero odom_delta."""
+        age = self.telemetry_age_s()
+        if not self.connected or age is None or age > 1.0:
+            return False
+        odom = self.telemetry.odom_delta
+        odom_zero = odom.get("dx_mm", 0) == 0 and odom.get("dz_mm", 0) == 0 and odom.get("dpsi_mrad", 0) == 0
+        mcu_idle = (self.telemetry.status_flags & 1) == 0
+        return odom_zero and mcu_idle
 
     async def update_position(self, x: float, y: float, heading: float, z: float | None = None) -> None:
         async with self._lock:
-            self.position = Position(
+            new_pos = Position(
                 x=round(float(x), 4),
                 y=round(float(y), 4),
                 heading=round(((float(heading) + 180.0) % 360.0) - 180.0, 2),
                 z=self.position.z if z is None else round(float(z), 4),
             )
+            self.position = new_pos
+            self._raw_odom_pos = new_pos
             self._record_pose_sample_unlocked()
+            self._record_raw_odom_sample_unlocked()
 
     async def update_fused_pose(self, x: float, y: float, heading: float, z: float = 0.0, slip_warning: bool = False) -> None:
         async with self._lock:
+            if self.odometry_frozen:
+                return
             self.position = Position(
                 x=round(float(x), 4),
                 y=round(float(y), 4),
@@ -241,6 +295,16 @@ class Snapshot:
             )
             self.slip_warning = bool(slip_warning)
             self._record_pose_sample_unlocked()
+
+    async def set_camera_stalled(self, stalled: bool) -> bool:
+        async with self._lock:
+            flag = bool(stalled)
+            changed = (self.camera_stalled != flag) or (self.odometry_frozen != flag)
+            self.camera_stalled = flag
+            self.odometry_frozen = flag
+            if not flag:
+                self._last_imu_ts = time.monotonic()
+            return changed
 
     async def set_navigation_state(
         self,
@@ -319,6 +383,8 @@ class Snapshot:
             "nav_active": self.nav_active,
             "imu_active": self.imu_active,
             "slip_warning": self.slip_warning,
+            "camera_stalled": self.camera_stalled,
+            "odometry_frozen": self.odometry_frozen,
             "vision_fps": round(self.vision_fps, 1),
             "map_point_count": self.map_point_count,
             "active_path": list(self.active_path),
@@ -329,11 +395,12 @@ class Snapshot:
     def format_server_status(self) -> str:
         age_s = self.telemetry_age_s()
         telem_state = f"{age_s:.1f}s ago" if age_s is not None else "no data yet"
+        cam_state = "STALLED (frozen)" if self.camera_stalled else ("yeah" if self.last_frame is not None else "nope")
         return (
             f"unit WS: {'connected' if self.connected else 'disconnected'}\n"
             f"gait: {self.current_gait} | speed: {self.current_speed_mms:g} mm/s\n"
             f"telemetry stream: {telem_state}\n"
-            f"camera cache: {'yeah' if self.last_frame is not None else 'nope'}"
+            f"camera cache: {cam_state}"
         )
 
     def format_telemetry(self) -> str:

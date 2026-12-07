@@ -45,6 +45,7 @@ CLIMB_MAX_STEP_M = float(getenvy("CLIMB_MAX_STEP_M", "skill issue"))
 OBSTACLE_MIN_HEIGHT_M = float(getenvy("OBSTACLE_MIN_HEIGHT_M", "skill issue"))
 ROBOT_CLEARANCE_HEIGHT_M = float(getenvy("ROBOT_CLEARANCE_HEIGHT_M", "skill issue"))
 NAV_LOOP_HZ = float(getenvy("NAV_LOOP_HZ", "skill issue"))
+CAMERA_STALL_TIMEOUT_S = float(getenvy("CAMERA_STALL_TIMEOUT_S", "skill issue"))
 
 DEBUG_VIDEO_SOURCE = getenvy("DEBUG_VIDEO_SOURCE", "skill issue")
 
