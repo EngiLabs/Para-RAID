@@ -34,6 +34,11 @@ class Raid:
 
     def bind_vision(self, pipeline: VisionPipeline) -> None:
         self._vision_pipeline = pipeline
+        pipeline.register_stall_callback(self.on_camera_stall_changed)
+
+    async def on_camera_stall_changed(self, stalled: bool) -> None:
+        if stalled and self._ws is not None:
+            await self.send_command("stop", {"immediate": False})
 
     def _get_traversability_grid(self) -> TraversabilityGrid | None:
         if self._vision_pipeline is not None:
@@ -416,6 +421,17 @@ class Raid:
                 if now - start_ts > max_nav_time_s:
                     logger.warning("Navigation timed out after %.1fs", max_nav_time_s)
                     return False
+
+                if state_snapshot.camera_stalled:
+                    await self.send_command("stop", {"immediate": False})
+                    waypoints = []
+                    while state_snapshot.camera_stalled:
+                        if time.monotonic() - start_ts > max_nav_time_s:
+                            logger.warning("Navigation timed out while waiting for camera recovery")
+                            return False
+                        await asyncio.sleep(dt)
+                    last_replan_ts = 0.0
+                    continue
 
                 pos = state_snapshot.position
                 dist_to_goal = math.hypot(goal_x - pos.x, goal_y - pos.y)
