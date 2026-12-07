@@ -152,7 +152,7 @@ class HybridOdometry:
             vis_inliers=inliers,
         )
 
-    def _estimate_visual_delta(self, prev_gray: np.ndarray, cur_gray: np.ndarray, prev_depth: np.ndarray, cur_depth: np.ndarray, intr: CameraIntrinsics) -> tuple[float, float, float, int] | None:
+    def _estimate_visual_delta(self, prev_gray: np.ndarray, cur_gray: np.ndarray, prev_depth: np.ndarray, intr: CameraIntrinsics) -> tuple[float, float, float, int, float] | None:
         if prev_gray.shape != cur_gray.shape:
             return None
 
