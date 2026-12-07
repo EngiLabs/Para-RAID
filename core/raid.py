@@ -333,6 +333,21 @@ class Raid:
         self._cancel_nav_task()
         return await self.send_command("set_pose", {"angles": [float(a) for a in angles]})
 
+    async def play_emote(self, name: str) -> bool:
+        from core.emotes import EMOTES, resolve_emote_name
+
+        canonical = resolve_emote_name(name)
+        if canonical is None:
+            raise ValueError(f"unknown emote: {name!r}")
+        frames = EMOTES[canonical]
+        self._cancel_nav_task()
+        for frame in frames:
+            ok = await self.send_command("set_pose", {"angles": [float(a) for a in frame.angles]})
+            if not ok:
+                return False
+            await asyncio.sleep(frame.delay_s)
+        return True
+
     async def request_telemetry(self) -> bool:
         return await self.send_command("telemetry")
 
