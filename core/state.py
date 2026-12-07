@@ -17,7 +17,6 @@ class Telemetry:
     imu_roll: float = .0
     imu_pitch: float = .0
     imu_yaw: float = .0
-    ir_sensors: list[float] = field(default_factory=list)
     odom_delta: dict[str, int] = field(default_factory=lambda: {"dx_mm": 0, "dz_mm": 0, "dpsi_mrad": 0})
     status_flags: int = 0
 
@@ -129,7 +128,6 @@ class Snapshot:
                 imu_roll=roll,
                 imu_pitch=pitch,
                 imu_yaw=yaw,
-                ir_sensors=data.get("ir_sensors", self.telemetry.ir_sensors),
                 odom_delta={"dx_mm": dx_mm, "dz_mm": dz_mm, "dpsi_mrad": dpsi_mrad},
                 status_flags=status_flags,
             )
@@ -307,7 +305,6 @@ class Snapshot:
                 "imu_roll": self.telemetry.imu_roll,
                 "imu_pitch": self.telemetry.imu_pitch,
                 "imu_yaw": self.telemetry.imu_yaw,
-                "ir_sensors": self.telemetry.ir_sensors,
                 "odom_delta": dict(self.telemetry.odom_delta),
                 "status_flags": self.telemetry.status_flags,
             },
@@ -345,7 +342,6 @@ class Snapshot:
         freshness = f"{age_s:.1f}s ago" if age_s is not None else "never received"
         return (
             f"freshness: {freshness}\n"
-            f"IR: {t.ir_sensors}\n"
             f"IMU: R={t.imu_roll:.1f}° P={t.imu_pitch:.1f}° Y={t.imu_yaw:.1f}°\n"
             f"IMU acceleration: {t.imu_accel} | gyro: {t.imu_gyro}\n"
             f"position: ({self.position.x:.2f}, {self.position.y:.2f}) H={self.position.heading:.1f}°"

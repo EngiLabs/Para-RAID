@@ -273,7 +273,6 @@ class CLI:
         table.add_row("telemetry age", f"{age_s:.1f}s ago" if age_s is not None else "no data yet")
 
         telem = self.latest_status.get("telemetry", {})
-        table.add_row("IR", str(telem.get("ir_sensors", [])))
         table.add_row(
             "IMU",
             f"R={telem.get('imu_roll', 0.0):.1f}° P={telem.get('imu_pitch', 0.0):.1f}° Y={telem.get('imu_yaw', 0.0):.1f}°",
