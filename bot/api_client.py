@@ -103,6 +103,10 @@ class RaidAPIClient:
         res = await self.send_command("emote", emote=name)
         return bool(res and res.get("status") == "ok")
 
+    async def set_pose(self, angles: list[float]) -> bool:
+        res = await self.send_command("set_pose", angles=angles)
+        return bool(res and res.get("status") == "ok")
+
     async def home(self) -> bool:
         res = await self.send_command("home")
         return bool(res and res.get("status") == "ok")

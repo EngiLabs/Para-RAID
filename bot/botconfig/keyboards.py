@@ -17,12 +17,17 @@ INLINE_MOVEMENT = InlineKeyboardMarkup(inline_keyboard=[
 
 INLINE_EMOTES = InlineKeyboardMarkup(inline_keyboard=[
     [
+        InlineKeyboardButton(text="tripod RF",  callback_data="pose_tripod_rf"),
+        InlineKeyboardButton(text="default",    callback_data="pose_home"),
+    ],
+    [
         InlineKeyboardButton(text="hiii",       callback_data="emote_greeting"),
         InlineKeyboardButton(text="eugen.wave", callback_data="emote_wave"),
     ],
     [
         InlineKeyboardButton(text="fortnite",   callback_data="emote_fortnite"),
-    ],
+        InlineKeyboardButton(text="star",       callback_data="emote_star"),
+    ]
 ])
 
 
