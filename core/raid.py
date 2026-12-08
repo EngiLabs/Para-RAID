@@ -347,6 +347,7 @@ class Raid:
         from core.emotes import (
             EMOTE_KEYFRAMES,
             NEUTRAL_POSE,
+            SMOOTH_EASE_EMOTES,
             interpolate_emote_frames,
             resolve_emote_name,
         )
@@ -357,6 +358,7 @@ class Raid:
         frames = interpolate_emote_frames(
             EMOTE_KEYFRAMES[canonical],
             start_angles=self._last_pose or NEUTRAL_POSE,
+            smooth_ease=(canonical in SMOOTH_EASE_EMOTES),
         )
         self._cancel_nav_task()
         loop = asyncio.get_running_loop()

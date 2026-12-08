@@ -38,10 +38,20 @@ class EmoteFrame:
     stance: tuple[int, ...] = (0, 1, 2, 3)
 
 
-DEFAULT_INTERP_STEP_S: float = 0.2
+DEFAULT_INTERP_STEP_S: float = 0.05
 
 
-def interpolate_emote_frames(keyframes: list[EmoteFrame], start_angles: list[float] | None = None, step_s: float = DEFAULT_INTERP_STEP_S) -> list[EmoteFrame]:
+def _smoothstep01(u: float) -> float:
+    u = max(0.0, min(1.0, u))
+    return u * u * (3.0 - 2.0 * u)
+
+
+def interpolate_emote_frames(
+    keyframes: list[EmoteFrame],
+    start_angles: list[float] | None = None,
+    step_s: float = DEFAULT_INTERP_STEP_S,
+    smooth_ease: bool = False,
+) -> list[EmoteFrame]:
     if not keyframes:
         return []
 
@@ -61,8 +71,9 @@ def interpolate_emote_frames(keyframes: list[EmoteFrame], start_angles: list[flo
         mid_stance = tuple(i for i in range(4) if i in prev_stance and i in frame.stance)
         for step in range(1, n + 1):
             u = step / n
+            s = _smoothstep01(u) if smooth_ease else u
             interp = [
-                round(a + (b - a) * u, 2)
+                round(a + (b - a) * s, 2)
                 for a, b in zip(prev_angles, frame.angles)
             ]
             sub_stance = frame.stance if step == n else mid_stance
@@ -173,8 +184,15 @@ EMOTE_KEYFRAMES: dict[str, list[EmoteFrame]] = {
     ],
 }
 
+SMOOTH_EASE_EMOTES: set[str] = {"greeting", "fortnite"}
+
 EMOTES: dict[str, list[EmoteFrame]] = {
-    name: interpolate_emote_frames(kf, start_angles=NEUTRAL_POSE, step_s=DEFAULT_INTERP_STEP_S)
+    name: interpolate_emote_frames(
+        kf,
+        start_angles=NEUTRAL_POSE,
+        step_s=DEFAULT_INTERP_STEP_S,
+        smooth_ease=(name in SMOOTH_EASE_EMOTES),
+    )
     for name, kf in EMOTE_KEYFRAMES.items()
 }
 
