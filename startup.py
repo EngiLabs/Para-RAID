@@ -32,6 +32,7 @@ async def run_server() -> None:
     import uvicorn
     from server import app
     from server.network.webrtc_handler import webrtc_handler
+    from vision import DebugVideoFeed
 
     logger.info(
         "starting WebRTC & CUDA router for %s:%d...",
@@ -40,6 +41,11 @@ async def run_server() -> None:
     )
     webrtc_handler.pipeline.load_model()
     await webrtc_handler.pipeline.start()
+
+    debug_feed: DebugVideoFeed | None = None
+    if global_config.DEBUG_VIDEO_SOURCE and global_config.DEBUG_VIDEO_SOURCE != "skill issue":
+        debug_feed = DebugVideoFeed(global_config.DEBUG_VIDEO_SOURCE, webrtc_handler.pipeline)
+        await debug_feed.start()
 
     config = uvicorn.Config(
         app,
@@ -53,7 +59,12 @@ async def run_server() -> None:
         global_config.SERVER_HOST,
         global_config.SERVER_PORT
     )
-    await server.serve()
+    try:
+        await server.serve()
+    finally:
+        if debug_feed is not None:
+            await debug_feed.stop()
+        await webrtc_handler.pipeline.stop()
 
 
 async def startup(to_launch: list[str]) -> None:
