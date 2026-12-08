@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 
 
 from core.raid import raid
@@ -54,6 +55,16 @@ async def websocket_endpoint(ws: WebSocket) -> None:
         await webrtc_handler.close()
         reset_video_cooldown()
         await state_snapshot.set_connected(False)
+
+
+@app.get("/")
+async def index_page() -> FileResponse:
+    return FileResponse("server/html/index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/logo.jpg")
+async def logo_image() -> FileResponse:
+    return FileResponse("server/html/logo.jpg")
 
 
 @app.get("/health")
