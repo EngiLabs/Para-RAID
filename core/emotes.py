@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# neutral stance for HOME_R = 75 mm, HOME_Y = -70 mm
+# 12 servo angles in degrees: RF, LF, RB, LB x (phi, alpha, beta)
+# Neutral stance for HOME_R = 75 mm, HOME_Y = -70 mm
 NEUTRAL_POSE: list[float] = [
     0.0, -2.37, 104.18,   # RF
     0.0, -2.37, 104.18,   # LF
@@ -10,9 +11,10 @@ NEUTRAL_POSE: list[float] = [
     0.0, -2.37, 104.18,   # LB
 ]
 
-# RF non-supporting while LF, RB, LB stay planted
+# Tripod-ready stance: CoM shifted (-22, -22) mm into LF-RB-LB triangle (+31.0 mm margin)
+# so RF can be lifted / non-supporting while LF, RB, LB stay planted.
 TRIPOD_RF_POSE: list[float] = [
-    0.0, -0.73, 80.13,    # RF
+    0.0, -0.73, 80.13,    # RF (unloaded / ready to lift)
     22.53, -1.12, 100.24, # LF
     22.53, -1.12, 100.24, # RB
     0.0, -16.09, 117.62,  # LB
@@ -34,6 +36,41 @@ class EmoteFrame:
     angles: list[float]
     delay_s: float
     stance: tuple[int, ...] = (0, 1, 2, 3)
+
+
+DEFAULT_INTERP_STEP_S: float = 0.2
+
+
+def interpolate_emote_frames(keyframes: list[EmoteFrame], start_angles: list[float] | None = None, step_s: float = DEFAULT_INTERP_STEP_S) -> list[EmoteFrame]:
+    if not keyframes:
+        return []
+
+    dense: list[EmoteFrame] = []
+    prev_angles = list(start_angles) if start_angles is not None else list(keyframes[0].angles)
+    prev_stance = set(keyframes[0].stance) if start_angles is None else {0, 1, 2, 3}
+
+    for frame in keyframes:
+        if all(abs(a - b) < 1e-4 for a, b in zip(prev_angles, frame.angles)):
+            dense.append(EmoteFrame(list(frame.angles), frame.delay_s, frame.stance))
+            prev_angles = list(frame.angles)
+            prev_stance = set(frame.stance)
+            continue
+
+        n = max(1, int(round(frame.delay_s / max(step_s, 0.005))))
+        sub_delay = frame.delay_s / n
+        mid_stance = tuple(i for i in range(4) if i in prev_stance and i in frame.stance)
+        for step in range(1, n + 1):
+            u = step / n
+            interp = [
+                round(a + (b - a) * u, 2)
+                for a, b in zip(prev_angles, frame.angles)
+            ]
+            sub_stance = frame.stance if step == n else mid_stance
+            dense.append(EmoteFrame(interp, sub_delay, sub_stance))
+        prev_angles = list(frame.angles)
+        prev_stance = set(frame.stance)
+
+    return dense
 
 
 EMOTE_ALIASES: dict[str, str] = {
@@ -64,7 +101,7 @@ EMOTE_LABELS: dict[str, str] = {
     "star": "Звезда",
 }
 
-EMOTES: dict[str, list[EmoteFrame]] = {
+EMOTE_KEYFRAMES: dict[str, list[EmoteFrame]] = {
     "greeting": [
         # Friendly bow on all 4 feet
         EmoteFrame([-4.66, 19.42, 127.26, -4.66, 19.42, 127.26, -4.01, -13.42, 86.65, -4.01, -13.42, 86.65], 0.32, (0, 1, 2, 3)),
@@ -134,6 +171,11 @@ EMOTES: dict[str, list[EmoteFrame]] = {
         EmoteFrame([0.0, 8.89, 78.98, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.18, (1, 2, 3)),
         EmoteFrame(TRIPOD_RF_POSE, 0.24, (0, 1, 2, 3)),
     ],
+}
+
+EMOTES: dict[str, list[EmoteFrame]] = {
+    name: interpolate_emote_frames(kf, start_angles=NEUTRAL_POSE, step_s=DEFAULT_INTERP_STEP_S)
+    for name, kf in EMOTE_KEYFRAMES.items()
 }
 
 
