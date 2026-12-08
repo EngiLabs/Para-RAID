@@ -31,6 +31,7 @@ class Raid:
         self._pending_text_ack: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._pending_text: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._send_lock: asyncio.Lock = asyncio.Lock()
+        self._last_pose: list[float] | None = None
 
     def bind_vision(self, pipeline: VisionPipeline) -> None:
         self._vision_pipeline = pipeline
@@ -336,21 +337,40 @@ class Raid:
         if len(angles) != 12:
             raise ValueError(f"set_pose requires 12 angles, got {len(angles)}")
         self._cancel_nav_task()
-        return await self.send_command("set_pose", {"angles": [float(a) for a in angles]})
+        pose = [float(a) for a in angles]
+        ok = await self.send_command("set_pose", {"angles": pose})
+        if ok:
+            self._last_pose = pose
+        return ok
 
     async def play_emote(self, name: str) -> bool:
-        from core.emotes import EMOTES, resolve_emote_name
+        from core.emotes import (
+            EMOTE_KEYFRAMES,
+            NEUTRAL_POSE,
+            interpolate_emote_frames,
+            resolve_emote_name,
+        )
 
         canonical = resolve_emote_name(name)
         if canonical is None:
             raise ValueError(f"unknown emote: {name!r}")
-        frames = EMOTES[canonical]
+        frames = interpolate_emote_frames(
+            EMOTE_KEYFRAMES[canonical],
+            start_angles=self._last_pose or NEUTRAL_POSE,
+        )
         self._cancel_nav_task()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time()
         for frame in frames:
-            ok = await self.send_command("set_pose", {"angles": [float(a) for a in frame.angles]})
+            pose = [float(a) for a in frame.angles]
+            ok = await self.send_command("set_pose", {"angles": pose})
             if not ok:
                 return False
-            await asyncio.sleep(frame.delay_s)
+            self._last_pose = pose
+            deadline += frame.delay_s
+            remaining = deadline - loop.time()
+            if remaining > 0.0:
+                await asyncio.sleep(remaining)
         return True
 
     async def request_telemetry(self) -> bool:
@@ -360,8 +380,13 @@ class Raid:
         return await self.send_command("set_led", {"state": 1 if state else 0})
 
     async def home(self) -> bool:
+        from core.emotes import NEUTRAL_POSE
+
         self._cancel_nav_task()
-        return await self.send_command("home")
+        ok = await self.send_command("home")
+        if ok:
+            self._last_pose = list(NEUTRAL_POSE)
+        return ok
 
     async def relax(self) -> bool:
         self._cancel_nav_task()
