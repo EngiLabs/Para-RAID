@@ -355,12 +355,27 @@ class Raid:
         canonical = resolve_emote_name(name)
         if canonical is None:
             raise ValueError(f"unknown emote: {name!r}")
+        self._cancel_nav_task()
+
+        if canonical == "easter":
+            if not await self.send_command("home"):
+                return False
+            self._last_pose = list(NEUTRAL_POSE)
+            await asyncio.sleep(0.35)
+            rf_up_pose = [0.0, 45.0, 0.0, *NEUTRAL_POSE[3:]]
+            if not await self.set_pose(rf_up_pose):
+                return False
+            await asyncio.sleep(2.0)
+            if not await self.send_command("home"):
+                return False
+            self._last_pose = list(NEUTRAL_POSE)
+            return True
+
         frames = interpolate_emote_frames(
             EMOTE_KEYFRAMES[canonical],
             start_angles=self._last_pose or NEUTRAL_POSE,
             smooth_ease=(canonical in SMOOTH_EASE_EMOTES),
         )
-        self._cancel_nav_task()
         loop = asyncio.get_running_loop()
         deadline = loop.time()
         for frame in frames:

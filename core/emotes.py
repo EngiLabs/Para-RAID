@@ -103,6 +103,9 @@ EMOTE_ALIASES: dict[str, str] = {
     "звезда": "star",
     "звёздочка": "star",
     "пятиконечная звезда": "star",
+    "easter": "easter",
+    "пасхалка": "easter",
+    "salute": "easter",
 }
 
 EMOTE_LABELS: dict[str, str] = {
@@ -110,6 +113,7 @@ EMOTE_LABELS: dict[str, str] = {
     "wave": "Волна рукой",
     "fortnite": "Танец из Фортнайта",
     "star": "Звезда",
+    "easter": "Пасхалка",
 }
 
 EMOTE_KEYFRAMES: dict[str, list[EmoteFrame]] = {
@@ -182,9 +186,16 @@ EMOTE_KEYFRAMES: dict[str, list[EmoteFrame]] = {
         EmoteFrame([0.0, 8.89, 78.98, 22.53, -1.12, 100.24, 22.53, -1.12, 100.24, 0.0, -16.09, 117.62], 0.18, (1, 2, 3)),
         EmoteFrame(TRIPOD_RF_POSE, 0.24, (0, 1, 2, 3)),
     ],
+    "easter": [
+        # Return to home, set RF(phi=0, alpha=45, beta=0), hold 2.0s, reset to home
+        EmoteFrame(NEUTRAL_POSE, 0.35, (0, 1, 2, 3)),
+        EmoteFrame([0.0, 45.0, 0.0, *NEUTRAL_POSE[3:]], 0.35, (1, 2, 3)),
+        EmoteFrame([0.0, 45.0, 0.0, *NEUTRAL_POSE[3:]], 2.00, (1, 2, 3)),
+        EmoteFrame(NEUTRAL_POSE, 0.35, (0, 1, 2, 3)),
+    ],
 }
 
-SMOOTH_EASE_EMOTES: set[str] = {"greeting", "fortnite"}
+SMOOTH_EASE_EMOTES: set[str] = {"greeting", "fortnite", "easter"}
 
 EMOTES: dict[str, list[EmoteFrame]] = {
     name: interpolate_emote_frames(

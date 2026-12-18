@@ -14,6 +14,7 @@ from server.network.ws_handler import handle_ws_message
 from .api import api_router
 from .api.map import map_ws_stream
 from .map_view import router as map_view_router
+from .rc_view import router as rc_view_router
 from .video import reset_video_cooldown, router as video_router
 
 
@@ -26,6 +27,7 @@ app = FastAPI(title="Para-RAID", version="0.1.0", docs_url=None, redoc_url=None,
 app.include_router(api_router, prefix="/api")
 app.include_router(video_router)
 app.include_router(map_view_router)
+app.include_router(rc_view_router)
 
 
 @app.websocket("/ws/map")
