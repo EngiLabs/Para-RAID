@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>RC</title>
+  <style>
+    :root {
+      --bg: #070a10;
+      --shell: #111722;
+      --shell-edge: rgba(36, 174, 255, 0.35);
+      --accent: #24aeff;
+      --well: #0c121c;
+      --well-edge: rgba(36, 174, 255, 0.72);
+      --knob: #1f2b3d;
+      --knob-edge: #24aeff;
+      --btn: #192334;
+      --btn-edge: #24aeff;
+      --btn-active: #23344d;
+      --sym-tri: #4ade80;
+      --sym-cir: #fb7185;
+      --sym-crs: #38bdf8;
+      --sym-sqr: #e879f9;
+      --label: rgba(226, 232, 240, 0.85);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      touch-action: none;
+    }
+
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    }
+
+    /* Horizontal gamepad shell anchored left/right for 9:16 landscape screens */
+    .pad {
+      position: relative;
+      width: 98vw;
+      height: 94dvh;
+      background: radial-gradient(ellipse at 50% 35%, #161f2e 0%, var(--shell) 72%);
+      border: 1.5px solid var(--shell-edge);
+      border-radius: clamp(28px, 9vmin, 56px);
+      box-shadow: inset 0 1px 0 rgba(36, 174, 255, 0.12), 0 18px 50px rgba(0, 0, 0, 0.75);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 clamp(14px, 3.5vw, 44px);
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .pad.easter-flash {
+      border-color: var(--accent);
+      box-shadow: 0 0 28px rgba(36, 174, 255, 0.35), 0 18px 50px rgba(0, 0, 0, 0.75);
+    }
+
+    .pad.busy .stick-zone,
+    .pad.busy .ps-btn {
+      opacity: 0.45;
+      filter: saturate(0.65);
+    }
+
+    .pad.busy .stick-zone {
+      border-color: rgba(36, 174, 255, 0.28);
+    }
+
+    /* Left Analog Stick */
+    .stick-zone {
+      position: relative;
+      width: clamp(148px, 50vmin, 250px);
+      height: clamp(148px, 50vmin, 250px);
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 50%, #101724 0%, var(--well) 70%, #080c14 100%);
+      border: 2px solid var(--well-edge);
+      box-shadow: inset 0 6px 18px rgba(0, 0, 0, 0.8), 0 0 14px rgba(36, 174, 255, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+      transition: opacity 0.15s ease, border-color 0.15s ease;
+    }
+
+    .stick-ring {
+      position: absolute;
+      width: 68%;
+      height: 68%;
+      border-radius: 50%;
+      border: 1px dashed rgba(36, 174, 255, 0.25);
+      pointer-events: none;
+    }
+
+    .stick-cross {
+      position: absolute;
+      inset: 14%;
+      pointer-events: none;
+      opacity: 0.22;
+    }
+
+    .stick-cross::before,
+    .stick-cross::after {
+      content: "";
+      position: absolute;
+      background: var(--accent);
+    }
+
+    .stick-cross::before {
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      transform: translateX(-0.5px);
+    }
+
+    .stick-cross::after {
+      top: 50%;
+      left: 0;
+      right: 0;
+      height: 1px;
+      transform: translateY(-0.5px);
+    }
+
+    .stick-knob {
+      position: relative;
+      width: 42%;
+      height: 42%;
+      border-radius: 50%;
+      background: radial-gradient(circle at 38% 32%, #29384f 0%, var(--knob) 68%, #121a26 100%);
+      border: 2px solid var(--knob-edge);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.75), 0 0 12px rgba(36, 174, 255, 0.22);
+      pointer-events: none;
+      will-change: transform;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .stick-knob::after {
+      content: "";
+      position: absolute;
+      inset: 18%;
+      border-radius: 50%;
+      border: 1px solid rgba(36, 174, 255, 0.28);
+    }
+
+    .stick-zone.active .stick-knob {
+      transition: none;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.8), 0 0 18px rgba(36, 174, 255, 0.45);
+    }
+
+    /* Center grip / busy indicator */
+    .bridge {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .bridge-groove {
+      width: clamp(32px, 10vmin, 56px);
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(36, 174, 255, 0.22);
+      transition: opacity 0.15s ease;
+    }
+
+    .busy-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(15, 23, 36, 0.9);
+      border: 1.5px solid var(--accent);
+      color: #e2e8f0;
+      font-size: clamp(10px, 2.4vmin, 13px);
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      box-shadow: 0 0 16px rgba(36, 174, 255, 0.3);
+      opacity: 0;
+      transform: scale(0.92);
+      transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+
+    .pad.busy .busy-pill {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .pad.busy .bridge-groove {
+      opacity: 0.25;
+    }
+
+    .busy-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      animation: busyPulse 0.85s ease-in-out infinite;
+    }
+
+    @keyframes busyPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%      { opacity: 0.35; transform: scale(0.75); }
+    }
+
+    /* Right PS Diamond Buttons */
+    .diamond {
+      position: relative;
+      width: clamp(148px, 50vmin, 250px);
+      height: clamp(148px, 50vmin, 250px);
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 50%, rgba(12, 15, 22, 0.55) 0%, transparent 72%);
+      touch-action: none;
+    }
+
+    .ps-btn {
+      position: absolute;
+      width: 34%;
+      height: 34%;
+      border-radius: 50%;
+      background: radial-gradient(circle at 38% 30%, #243248 0%, var(--btn) 75%);
+      border: 2px solid var(--btn-edge);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65), 0 0 12px rgba(36, 174, 255, 0.16);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      padding: 0;
+      cursor: pointer;
+      outline: none;
+      touch-action: none;
+      transition: transform 0.08s ease, background 0.1s ease, box-shadow 0.1s ease, opacity 0.15s ease;
+    }
+
+    .ps-btn.pressed {
+      transform: scale(0.92);
+      background: var(--btn-active);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.7), 0 0 18px rgba(36, 174, 255, 0.48);
+    }
+
+    .ps-up {
+      top: 4%;
+      left: 33%;
+    }
+
+    .ps-down {
+      bottom: 4%;
+      left: 33%;
+    }
+
+    .ps-left {
+      top: 33%;
+      left: 4%;
+    }
+
+    .ps-right {
+      top: 33%;
+      right: 4%;
+    }
+
+    .ps-sym {
+      width: 44%;
+      height: 44%;
+      display: block;
+      fill: none;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+
+    .ps-up .ps-sym    { stroke: var(--sym-tri); }
+    .ps-right .ps-sym { stroke: var(--sym-cir); }
+    .ps-down .ps-sym  { stroke: var(--sym-crs); }
+    .ps-left .ps-sym  { stroke: var(--sym-sqr); }
+
+    .ps-btn.pressed .ps-up .ps-sym,
+    .ps-up.pressed .ps-sym    { stroke: rgba(110, 190, 155, 0.85); }
+    .ps-right.pressed .ps-sym { stroke: rgba(205, 112, 124, 0.85); }
+    .ps-down.pressed .ps-sym  { stroke: rgba(112, 160, 215, 0.85); }
+    .ps-left.pressed .ps-sym  { stroke: rgba(190, 124, 185, 0.85); }
+
+    .ps-tag {
+      font-size: clamp(9px, 2.1vmin, 11px);
+      letter-spacing: 0.04em;
+      color: var(--label);
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    /* Portrait rotation hint */
+    .rotate-hint {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 6, 8, 0.94);
+      color: rgba(148, 163, 184, 0.65);
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 14px;
+      letter-spacing: 0.08em;
+      padding: 24px;
+      z-index: 20;
+    }
+
+    @media (orientation: portrait) {
+      .rotate-hint {
+        display: flex;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="rotate-hint">Поверните экран горизонтально</div>
+
+  <main class="pad" id="pad">
+    <div class="stick-zone" id="stick-zone" aria-label="Джойстик движения">
+      <div class="stick-ring"></div>
+      <div class="stick-cross"></div>
+      <div class="stick-knob" id="stick-knob"></div>
+    </div>
+
+    <div class="bridge">
+      <div class="bridge-groove"></div>
+      <div class="busy-pill" id="busy-pill" aria-live="polite">
+        <span class="busy-dot"></span>
+        <span id="busy-text">ЗАНЯТ</span>
+      </div>
+    </div>
+
+    <div class="diamond" id="diamond">
+      <button class="ps-btn ps-up" data-btn="up" type="button" aria-label="hi">
+        <svg class="ps-sym" viewBox="0 0 24 24"><polygon points="12,5 20,19 4,19" /></svg>
+        <span class="ps-tag">hi</span>
+      </button>
+
+      <button class="ps-btn ps-left" data-btn="left" type="button" aria-label="turn left">
+        <svg class="ps-sym" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
+        <span class="ps-tag">⟲</span>
+      </button>
+
+      <button class="ps-btn ps-right" data-btn="right" type="button" aria-label="turn right">
+        <svg class="ps-sym" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" /></svg>
+        <span class="ps-tag">⟳</span>
+      </button>
+
+      <button class="ps-btn ps-down" data-btn="down" type="button" aria-label="dance">
+        <svg class="ps-sym" viewBox="0 0 24 24"><line x1="6.5" y1="6.5" x2="17.5" y2="17.5" /><line x1="17.5" y1="6.5" x2="6.5" y2="17.5" /></svg>
+        <span class="ps-tag">dance</span>
+      </button>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      const pad = document.getElementById('pad');
+      const stickZone = document.getElementById('stick-zone');
+      const stickKnob = document.getElementById('stick-knob');
+      const buttons = document.querySelectorAll('.ps-btn');
+
+      // Velocity limits (updated by server config on WS connect)
+      let maxSpeedMms = 120.0;
+      let maxOmegaMradS = 1200.0;
+
+      // Continuous smoothing & rate-limiting state
+      const DEADZONE = 0.12;
+      const CURVE_EXP = 1.6;
+      const EMA_ALPHA = 0.38;
+      const SEND_INTERVAL_MS = 70;
+      const KEEPALIVE_MS = 140;
+
+      let targetVx = 0.0;
+      let targetVz = 0.0;
+      let smoothVx = 0.0;
+      let smoothVz = 0.0;
+      let turnDir = 0; // -1 right (CW), 0 none, +1 left (CCW)
+
+      let lastSentVx = 0.0;
+      let lastSentVz = 0.0;
+      let lastSentOmega = 0.0;
+      let lastSendTime = 0;
+      let motionActive = false;
+      let isBusy = false;
+      let busySafetyTimer = null;
+
+      const busyText = document.getElementById('busy-text');
+
+      function setBusyState(busy, label = 'ЗАНЯТ') {
+        isBusy = Boolean(busy);
+        pad.classList.toggle('busy', isBusy);
+        busyText.textContent = label || 'ЗАНЯТ';
+        if (busySafetyTimer) {
+          clearTimeout(busySafetyTimer);
+          busySafetyTimer = null;
+        }
+        if (isBusy) {
+          // Zero out local motion state when entering busy emote
+          stickPointerId = null;
+          stickZone.classList.remove('active');
+          stickKnob.style.transform = 'translate3d(0px, 0px, 0)';
+          targetVx = 0.0;
+          targetVz = 0.0;
+          smoothVx = 0.0;
+          smoothVz = 0.0;
+          activeTurnSources.clear();
+          turnDir = 0;
+          motionActive = false;
+          // Fallback timeout in case WS disconnects mid-emote
+          busySafetyTimer = setTimeout(() => setBusyState(false), 6000);
+        }
+      }
+
+      // Easter egg sequence: up -> up -> right -> right
+      const EASTER_SEQ = ['up', 'up', 'right', 'right'];
+      const EASTER_WINDOW_MS = 2500;
+      let seqHistory = [];
+      let pendingHiTimer = null;
+
+      // WebSocket connection with auto-reconnect
+      let ws = null;
+      let reconnectTimer = null;
+
+      function connectWs() {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${proto}//${location.host}/ws/rc`);
+
+        ws.onmessage = (ev) => {
+          try {
+            const data = JSON.parse(ev.data);
+            if (data.type === 'config') {
+              if (typeof data.max_speed_mms === 'number' && data.max_speed_mms > 0) {
+                maxSpeedMms = data.max_speed_mms;
+              }
+              if (typeof data.max_omega_mrad_s === 'number' && data.max_omega_mrad_s > 0) {
+                maxOmegaMradS = data.max_omega_mrad_s;
+              }
+            } else if (data.type === 'busy') {
+              const nameMap = { greeting: 'HI', fortnite: 'DANCE', easter: '★' };
+              const lbl = data.emote ? (nameMap[data.emote] || 'ЗАНЯТ') : 'ЗАНЯТ';
+              setBusyState(Boolean(data.busy), lbl);
+            }
+          } catch (_) {}
+        };
+
+        ws.onclose = () => {
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(connectWs, 1200);
+        };
+
+        ws.onerror = () => {
+          try { ws.close(); } catch (_) {}
+        };
+      }
+
+      function sendWs(obj) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(obj));
+        }
+      }
+
+      // Left stick pointer + WASD tracking
+      let stickPointerId = null;
+      const pressedWasd = new Set();
+
+      function applyStickVector(nx, ny) {
+        const rect = stickZone.getBoundingClientRect();
+        const maxRadius = rect.width * 0.34;
+        const r = Math.min(1.0, Math.hypot(nx, ny));
+        const clampedNx = r > 1.0 ? nx / r : nx;
+        const clampedNy = r > 1.0 ? ny / r : ny;
+
+        stickKnob.style.transform = `translate3d(${(clampedNx * maxRadius).toFixed(1)}px, ${(clampedNy * maxRadius).toFixed(1)}px, 0)`;
+
+        if (r < DEADZONE) {
+          targetVx = 0.0;
+          targetVz = 0.0;
+        } else {
+          const norm = (r - DEADZONE) / (1.0 - DEADZONE);
+          const mag = Math.pow(norm, CURVE_EXP);
+          targetVx = (clampedNx / r) * mag * maxSpeedMms;
+          targetVz = (-clampedNy / r) * mag * maxSpeedMms;
+        }
+      }
+
+      function updateStickFromPointer(clientX, clientY) {
+        const rect = stickZone.getBoundingClientRect();
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        const maxRadius = rect.width * 0.34;
+        const nx = (clientX - cx) / maxRadius;
+        const ny = (clientY - cy) / maxRadius;
+        applyStickVector(nx, ny);
+      }
+
+      function updateStickFromWasd() {
+        if (isBusy || stickPointerId !== null) return;
+        let kx = 0.0;
+        let ky = 0.0;
+        if (pressedWasd.has('KeyA')) kx -= 1.0;
+        if (pressedWasd.has('KeyD')) kx += 1.0;
+        if (pressedWasd.has('KeyW')) ky -= 1.0;
+        if (pressedWasd.has('KeyS')) ky += 1.0;
+
+        if (kx === 0.0 && ky === 0.0) {
+          stickZone.classList.remove('active');
+          stickKnob.style.transform = 'translate3d(0px, 0px, 0)';
+          targetVx = 0.0;
+          targetVz = 0.0;
+          smoothVx = 0.0;
+          smoothVz = 0.0;
+          flushControl(true);
+          return;
+        }
+
+        const len = Math.hypot(kx, ky);
+        stickZone.classList.add('active');
+        applyStickVector(kx / len, ky / len);
+        flushControl(true);
+      }
+
+      function resetStick() {
+        stickPointerId = null;
+        if (pressedWasd.size > 0) {
+          updateStickFromWasd();
+          return;
+        }
+        stickZone.classList.remove('active');
+        stickKnob.style.transform = 'translate3d(0px, 0px, 0)';
+        targetVx = 0.0;
+        targetVz = 0.0;
+        smoothVx = 0.0;
+        smoothVz = 0.0;
+        flushControl(true);
+      }
+
+      stickZone.addEventListener('pointerdown', (e) => {
+        if (isBusy || stickPointerId !== null) return;
+        e.preventDefault();
+        stickPointerId = e.pointerId;
+        try { stickZone.setPointerCapture(e.pointerId); } catch (_) {}
+        stickZone.classList.add('active');
+        updateStickFromPointer(e.clientX, e.clientY);
+      });
+
+      stickZone.addEventListener('pointermove', (e) => {
+        if (isBusy || e.pointerId !== stickPointerId) return;
+        e.preventDefault();
+        updateStickFromPointer(e.clientX, e.clientY);
+      });
+
+      stickZone.addEventListener('pointerup', (e) => {
+        if (e.pointerId !== stickPointerId) return;
+        e.preventDefault();
+        resetStick();
+      });
+
+      stickZone.addEventListener('pointercancel', (e) => {
+        if (e.pointerId !== stickPointerId) return;
+        resetStick();
+      });
+
+      // Right PS diamond buttons + Arrow keys + Easter egg detection
+      const btnByKey = new Map();
+      const activeButtonSources = new Map(); // btnKey -> Set<sourceId>
+      const activeTurnSources = new Map();   // sourceId -> 'left' | 'right'
+
+      function recomputeTurnDir() {
+        let dir = 0;
+        for (const side of activeTurnSources.values()) {
+          if (side === 'left') dir += 1;
+          if (side === 'right') dir -= 1;
+        }
+        turnDir = Math.max(-1, Math.min(1, dir));
+      }
+
+      function recordEasterPress(btnKey) {
+        const now = performance.now();
+        seqHistory = seqHistory.filter((item) => now - item.t <= EASTER_WINDOW_MS);
+        seqHistory.push({ key: btnKey, t: now });
+        if (seqHistory.length > EASTER_SEQ.length) {
+          seqHistory = seqHistory.slice(-EASTER_SEQ.length);
+        }
+
+        if (
+          seqHistory.length === EASTER_SEQ.length &&
+          seqHistory.every((item, idx) => item.key === EASTER_SEQ[idx])
+        ) {
+          seqHistory = [];
+          if (pendingHiTimer) {
+            clearTimeout(pendingHiTimer);
+            pendingHiTimer = null;
+          }
+          activeTurnSources.clear();
+          turnDir = 0;
+          motionActive = false;
+          pad.classList.add('easter-flash');
+          setTimeout(() => pad.classList.remove('easter-flash'), 450);
+          setBusyState(true, '★');
+          sendWs({ type: 'emote', emote: 'easter' });
+          return true;
+        }
+        return false;
+      }
+
+      function handlePsButtonDown(key, sourceId) {
+        const btn = btnByKey.get(key);
+        if (btn) {
+          if (!activeButtonSources.has(key)) activeButtonSources.set(key, new Set());
+          activeButtonSources.get(key).add(sourceId);
+          btn.classList.add('pressed');
+        }
+
+        // Easter egg tracking ALWAYS stays active even while busy
+        const triggeredEaster = recordEasterPress(key);
+        if (triggeredEaster || isBusy) return;
+
+        if (key === 'left' || key === 'right') {
+          activeTurnSources.set(sourceId, key);
+          recomputeTurnDir();
+          flushControl(true);
+        } else if (key === 'up') {
+          if (pendingHiTimer) clearTimeout(pendingHiTimer);
+          // Brief grace window so rapid up-up-right-right triggers easter egg cleanly
+          pendingHiTimer = setTimeout(() => {
+            pendingHiTimer = null;
+            if (isBusy) return;
+            setBusyState(true, 'HI');
+            sendWs({ type: 'emote', emote: 'greeting' });
+          }, 220);
+        } else if (key === 'down') {
+          if (pendingHiTimer) {
+            clearTimeout(pendingHiTimer);
+            pendingHiTimer = null;
+          }
+          setBusyState(true, 'DANCE');
+          sendWs({ type: 'emote', emote: 'fortnite' });
+        }
+      }
+
+      function handlePsButtonUp(key, sourceId) {
+        const sources = activeButtonSources.get(key);
+        if (sources) {
+          sources.delete(sourceId);
+          if (sources.size === 0) {
+            const btn = btnByKey.get(key);
+            if (btn) btn.classList.remove('pressed');
+          }
+        }
+        if (activeTurnSources.has(sourceId)) {
+          activeTurnSources.delete(sourceId);
+          recomputeTurnDir();
+          flushControl(true);
+        }
+      }
+
+      buttons.forEach((btn) => {
+        const key = btn.dataset.btn;
+        btnByKey.set(key, btn);
+
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+          handlePsButtonDown(key, `ptr:${e.pointerId}`);
+        });
+
+        const releaseBtn = (e) => {
+          handlePsButtonUp(key, `ptr:${e.pointerId}`);
+        };
+
+        btn.addEventListener('pointerup', releaseBtn);
+        btn.addEventListener('pointercancel', releaseBtn);
+      });
+
+      const ARROW_TO_BTN = {
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+        ArrowLeft: 'left',
+        ArrowRight: 'right',
+      };
+
+      const WASD_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+
+      window.addEventListener('keydown', (e) => {
+        if (WASD_CODES.has(e.code)) {
+          e.preventDefault();
+          if (!e.repeat) {
+            pressedWasd.add(e.code);
+            updateStickFromWasd();
+          }
+          return;
+        }
+        const psKey = ARROW_TO_BTN[e.code];
+        if (psKey) {
+          e.preventDefault();
+          if (!e.repeat) {
+            handlePsButtonDown(psKey, `kbd:${e.code}`);
+          }
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (WASD_CODES.has(e.code)) {
+          e.preventDefault();
+          pressedWasd.delete(e.code);
+          updateStickFromWasd();
+          return;
+        }
+        const psKey = ARROW_TO_BTN[e.code];
+        if (psKey) {
+          e.preventDefault();
+          handlePsButtonUp(psKey, `kbd:${e.code}`);
+        }
+      });
+
+      // Continuous twist streaming loop
+      function flushControl(force = false) {
+        if (isBusy) return;
+        const now = performance.now();
+        if (stickPointerId !== null || pressedWasd.size > 0) {
+          smoothVx += (targetVx - smoothVx) * EMA_ALPHA;
+          smoothVz += (targetVz - smoothVz) * EMA_ALPHA;
+        } else {
+          smoothVx = 0.0;
+          smoothVz = 0.0;
+        }
+
+        const omega = turnDir * maxOmegaMradS;
+        const isZero =
+          Math.abs(smoothVx) < 1.0 &&
+          Math.abs(smoothVz) < 1.0 &&
+          Math.abs(omega) < 1.0;
+
+        if (isZero) {
+          if (motionActive) {
+            motionActive = false;
+            lastSentVx = 0.0;
+            lastSentVz = 0.0;
+            lastSentOmega = 0.0;
+            lastSendTime = now;
+            sendWs({ type: 'stop', immediate: false });
+          }
+          return;
+        }
+
+        const changed =
+          Math.abs(smoothVx - lastSentVx) > 2.5 ||
+          Math.abs(smoothVz - lastSentVz) > 2.5 ||
+          Math.abs(omega - lastSentOmega) > 20.0;
+        const keepaliveDue = now - lastSendTime >= KEEPALIVE_MS;
+
+        if (force || (changed && now - lastSendTime >= SEND_INTERVAL_MS) || keepaliveDue) {
+          motionActive = true;
+          lastSentVx = smoothVx;
+          lastSentVz = smoothVz;
+          lastSentOmega = omega;
+          lastSendTime = now;
+          sendWs({
+            type: 'twist',
+            vx_mms: Math.round(smoothVx * 10) / 10,
+            vz_mms: Math.round(smoothVz * 10) / 10,
+            omega_mrad_s: Math.round(omega * 10) / 10,
+          });
+        }
+      }
+
+      setInterval(() => {
+        if (stickPointerId !== null || pressedWasd.size > 0 || turnDir !== 0 || motionActive) {
+          flushControl(false);
+        }
+      }, SEND_INTERVAL_MS);
+
+      window.addEventListener('blur', () => {
+        pressedWasd.clear();
+        activeTurnSources.clear();
+        for (const [k, btn] of btnByKey.entries()) {
+          btn.classList.remove('pressed');
+          activeButtonSources.delete(k);
+        }
+        turnDir = 0;
+        resetStick();
+      });
+
+      connectWs();
+    })();
+  </script>
+</body>
+</html>
