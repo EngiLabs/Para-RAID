@@ -50,7 +50,7 @@ class Snapshot:
     connected: bool = False
     telemetry: Telemetry = field(default_factory=Telemetry)
     position: Position = field(default_factory=Position)
-    current_gait: str = "push"
+    current_gait: str = "trot"
     current_speed_mms: float = DEFAULT_SPEED_MMS
     nav_active: bool = False
     imu_active: bool = False
