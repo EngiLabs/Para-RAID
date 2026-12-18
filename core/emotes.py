@@ -187,10 +187,10 @@ EMOTE_KEYFRAMES: dict[str, list[EmoteFrame]] = {
         EmoteFrame(TRIPOD_RF_POSE, 0.24, (0, 1, 2, 3)),
     ],
     "easter": [
-        # Return to home, set RF(phi=0, alpha=45, beta=0), hold 2.0s, reset to home
+        # Return to home, simultaneously shift CoM opposite to RF (-24,-24 mm) and raise RF(0,45,0), hold 2.0s, reset to home
         EmoteFrame(NEUTRAL_POSE, 0.35, (0, 1, 2, 3)),
-        EmoteFrame([0.0, 45.0, 0.0, *NEUTRAL_POSE[3:]], 0.35, (1, 2, 3)),
-        EmoteFrame([0.0, 45.0, 0.0, *NEUTRAL_POSE[3:]], 2.00, (1, 2, 3)),
+        EmoteFrame([0.0, 45.0, 0.0, 20.66, -0.01, 89.02, 20.66, -0.01, 89.02, 0.0, -9.24, 113.68], 0.35, (1, 2, 3)),
+        EmoteFrame([0.0, 45.0, 0.0, 20.66, -0.01, 89.02, 20.66, -0.01, 89.02, 0.0, -9.24, 113.68], 2.00, (1, 2, 3)),
         EmoteFrame(NEUTRAL_POSE, 0.35, (0, 1, 2, 3)),
     ],
 }

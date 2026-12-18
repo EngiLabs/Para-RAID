@@ -362,7 +362,13 @@ class Raid:
                 return False
             self._last_pose = list(NEUTRAL_POSE)
             await asyncio.sleep(0.35)
-            rf_up_pose = [0.0, 45.0, 0.0, *NEUTRAL_POSE[3:]]
+            # Simultaneously shift CoM opposite to RF (-24,-24 mm -> +33.9 mm margin) and raise RF(0,45,0)
+            rf_up_pose = [
+                0.0, 45.0, 0.0,
+                20.66, -0.01, 89.02,
+                20.66, -0.01, 89.02,
+                0.0, -9.24, 113.68,
+            ]
             if not await self.set_pose(rf_up_pose):
                 return False
             await asyncio.sleep(2.0)
